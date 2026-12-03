@@ -72,6 +72,14 @@ class ArtifactProfileRegistry:
 
         return generic
 
+    def resolve_authoring(self, key, *, catalog_sha256: str, profile_version: str,
+                          rubric_version: str, enabled: bool = False):
+        """Opt-in identity resolution; legacy path-based selection is unchanged."""
+        from devpilot_core.validation.authoring_identity import resolve_profile
+        return resolve_profile(self, key, catalog_sha256=catalog_sha256,
+                               profile_version=profile_version, rubric_version=rubric_version,
+                               enabled=enabled)
+
     def evaluate_project_applicability(self, facts: "ProjectFacts", *, waivers: tuple["Waiver", ...] = ()) -> dict[str, Any]:
         """Project-scoped PESP evaluation using this single canonical profile registry.
 

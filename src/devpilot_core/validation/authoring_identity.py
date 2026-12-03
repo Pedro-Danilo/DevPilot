@@ -1,0 +1,321 @@
+"""INT02-I01: opt-in read-only contract over existing PRODUCT owners.
+
+No new persistent registry, endpoint, writer, model or runtime switch. The
+server composition is a D/mock staging seam, not a public authorization API.
+Legacy selectors remain unchanged. Project source authority is read from the
+existing engineering-state repository, never from client-supplied records.
+"""
+from __future__ import annotations
+from dataclasses import dataclass
+import hashlib
+import json
+from pathlib import Path, PurePosixPath
+import re
+from typing import Any
+
+from devpilot_core.guided_sdlc.mip_lifecycle import MIPWorkflowRegistry
+from devpilot_core.guided_sdlc.registry_binding import WorkspaceRegistryBindingResolver
+from devpilot_core.guided_sdlc.repository import WorkspaceEngineeringStateRepository
+from devpilot_core.identity.server_rbac import ServerRBACEnforcer
+from devpilot_core.identity.auth_models import AuthenticatedPrincipal
+from devpilot_core.docs_governance.authority import DocumentationAuthorityGraph
+from devpilot_core.docs_governance.registry import load_documentation_source_registry
+from devpilot_core.miasi.registry import MiasiRegistryValidator
+from devpilot_core.miasi.applicability import MIASIApplicabilityEvaluator
+from devpilot_core.policy import PathGuard, PolicyEffect, SecretGuard
+from devpilot_core.validation.project_profile import ProjectFacts
+
+_ID = re.compile(r"[A-Za-z0-9_.-]{1,256}")
+_SHA = re.compile(r"[0-9a-f]{64}")
+
+def sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+def digest(data: Any) -> str:
+    return sha(json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+                          allow_nan=False).encode("utf-8"))
+
+class IdentityBlock(ValueError):
+    """Typed deterministic denial; no raw exception or secret propagation."""
+
+
+def require(ok: bool, code: str) -> None:
+    if not ok:
+        raise IdentityBlock(code)
+
+
+def strict_json(data: bytes) -> dict:
+    def pairs(items):
+        out = {}
+        for k, v in items:
+            require(k not in out, "DUPLICATE_CONTRACT_KEY")
+            out[k] = v
+        return out
+    def bad_constant(_):
+        raise IdentityBlock("INVALID_CONTRACT_NUMBER")
+    try:
+        result = json.loads(data.decode("utf-8"), object_pairs_hook=pairs, parse_constant=bad_constant)
+    except (ValueError, UnicodeError) as exc:
+        if isinstance(exc, IdentityBlock):
+            raise
+        raise IdentityBlock("INVALID_CONTRACT_JSON") from None
+    require(isinstance(result, dict), "INVALID_CONTRACT_JSON")
+    return result
+
+@dataclass(frozen=True)
+class ArtifactKey:
+    workspace_id: str
+    semantic_type: str
+    stage: str
+    artifact_id: str
+
+    def __post_init__(self):
+        require(all(isinstance(x, str) and _ID.fullmatch(x) for x in
+                    (self.workspace_id, self.semantic_type, self.stage, self.artifact_id)),
+                "INVALID_ARTIFACT_KEY")
+
+@dataclass(frozen=True)
+class ResolvedProfile:
+    key: ArtifactKey
+    profile_id: str
+    profile_version: str
+    structural_profile_id: str
+    structural_profile_version: str
+    rubric_id: str
+    rubric_version: str
+    rubric_slots: tuple[str, ...]
+    rubric_anchors: tuple[str, ...]
+    obligations: tuple[str, ...]
+    mip_artifact_ids: tuple[str, ...]
+    catalog_sha256: str
+    source_sha256: str
+    source_profile_version: str
+    source_rubric_version: str
+    binding_sha256: str
+
+
+def resolve_profile(registry, key: ArtifactKey, *, catalog_sha256: str,
+                    profile_version: str, rubric_version: str, enabled: bool = False) -> ResolvedProfile:
+    require(enabled is True, "AUTHORING_FLAG_OFF")
+    require(isinstance(key, ArtifactKey), "INVALID_ARTIFACT_KEY")
+    raw = registry.resolved_catalog_path.read_bytes()
+    require(_SHA.fullmatch(catalog_sha256 or "") is not None and sha(raw) == catalog_sha256,
+            "PROFILE_CATALOG_STALE")
+    payload = strict_json(raw)
+    from devpilot_core.schemas import SchemaValidator
+    validated = SchemaValidator(registry.root).validate_payload(schema="ArtifactProfiles", payload=payload,
+                                                                 instance_label="authoring-catalog")
+    require(validated.ok, "PROFILE_CATALOG_INVALID")
+    ext = payload.get("authoring_bindings", {})
+    require(ext.get("contract_version") == "1.0.0" and ext.get("enabled_by_default") is False,
+            "PROFILE_CONTRACT_UNREPRESENTABLE")
+    rows = ext.get("bindings", [])
+    ids = [r["semantic_type"] for r in rows]
+    require(len(set(ids)) == len(ids), "PROFILE_AMBIGUOUS")
+    matches = [r for r in rows if key.semantic_type in [r["semantic_type"], *r["aliases"]]]
+    require(len(matches) == 1, "PROFILE_AMBIGUOUS" if matches else "PROFILE_UNRESOLVED")
+    r = matches[0]
+    require(key.stage == r["stage"], "PROFILE_STAGE_MISMATCH")
+    require(profile_version == r["profile_version"] and rubric_version == r["rubric"]["version"],
+            "PROFILE_BINDING_STALE")
+    # Structural profile must be explicit and versioned. Generic legacy
+    # projection is allowed only for an exact, non-generic semantic binding.
+    legacy = [*payload["profiles"], payload["generic_profile"]]
+    selected = [p for p in legacy if p["id"] == r["structural_profile_id"]]
+    require(len(selected) == 1 and selected[0].get("profile_version", "1.0.0") ==
+            r["structural_profile_version"], "STRUCTURAL_PROFILE_STALE")
+    require(r["semantic_type"] != "generic-markdown", "PROFILE_UNRESOLVED")
+    rub = r["rubric"]
+    return ResolvedProfile(ArtifactKey(key.workspace_id, r["semantic_type"], key.stage, key.artifact_id),
+        r["profile_id"], r["profile_version"], r["structural_profile_id"], r["structural_profile_version"],
+        rub["id"], rub["version"], tuple(rub["slots"]), tuple(rub["anchors"]), tuple(r["obligations"]),
+        tuple(r["mip_artifact_ids"]), catalog_sha256, r["source_sha256"], r["source_profile_version"],
+        rub["source_version"], digest(r))
+
+
+def mip_coverage(root: Path, resolved: ResolvedProfile, *, expected_registry_version: str) -> dict:
+    """Report scope and uncovered mandatory IDs; no lifecycle advancement."""
+    registry = MIPWorkflowRegistry(root)
+    require(registry.registry_version == expected_registry_version, "MIP_REGISTRY_STALE")
+    phase = registry.by_phase.get(resolved.key.stage)
+    require(phase is not None, "APPLICABILITY_PENDING")
+    required = {a["artifact_id"] for a in phase["required_artifacts"]}
+    mapped = set(resolved.mip_artifact_ids)
+    require(mapped <= required, "MIP_BINDING_INVALID")
+    # Mapped is a design association, not completion. Do not cover others by name.
+    uncovered = sorted(required - mapped)
+    return {"registry_version": registry.registry_version, "stage": resolved.key.stage,
+            "required_ids": sorted(required), "mapped_ids": sorted(mapped), "uncovered_ids": uncovered,
+            "status": "APPLICABILITY_PENDING" if uncovered else "MAPPED_NOT_ACCEPTED",
+            "coverage_scope": registry.coverage_report(), "phase_advance_allowed": False}
+
+
+@dataclass(frozen=True)
+class SourceRequest:
+    workspace_id: str
+    source_id: str
+    expected_sha256: str
+    state_sequence: int
+
+@dataclass(frozen=True)
+class AuthorizedSource:
+    workspace_id: str
+    source_id: str
+    physical_sha256: str
+    version: str
+    locator: str
+    authority: str
+
+class AuthoringAuthorityReader:
+    """Server-only D staging seam over registered workspace and canonical state.
+
+    Production route integration/real source consumption are not enabled here.
+    The caller is the trusted authenticated server, not raw request JSON. Pins
+    are supplied by the material act, not the model/client. Only relative
+    staging workspaces are admitted by this increment.
+    """
+    def __init__(self, root: Path, *, authority_pins: dict[str, str], enabled: bool = False):
+        require(enabled is True, "AUTHORING_FLAG_OFF")
+        self.root = Path(root).resolve()
+        self.pins = dict(authority_pins)
+        self.resolver = WorkspaceRegistryBindingResolver(self.root)
+        self.repository = WorkspaceEngineeringStateRepository(self.root, resolver=self.resolver)
+
+    def _scope(self, principal: AuthenticatedPrincipal, workspace_id: str):
+        require(isinstance(principal, AuthenticatedPrincipal) and principal.auth_method == "human-session"
+                and bool(principal.actor_id) and isinstance(workspace_id, str) and _ID.fullmatch(workspace_id) is not None,
+                "SOURCE_SCOPE_BLOCK")
+        # Reuse existing authenticated document-read action; no write grant.
+        decision = ServerRBACEnforcer(self.root).authorize_route(principal, method="GET",
+                       path="/api/v1/workspace/documents/source", workspace_id=workspace_id)
+        require(decision.allowed and decision.workspace_id == workspace_id, "SOURCE_SCOPE_BLOCK")
+        try:
+            binding = self.resolver.resolve(workspace_id)
+            binding.root.relative_to(self.root)
+            state = self.repository.load(workspace_id)
+        except (ValueError, KeyError, OSError, RuntimeError):
+            raise IdentityBlock("SOURCE_BINDING_BLOCK") from None
+        return binding, state
+
+    def _check_pins(self):
+        required = (".devpilot/docs_governance/source_registry.json",
+                    ".devpilot/docs_governance/documentation_authority_graph.json",
+                    ".devpilot/workspaces/workspace_registry.json",
+                    ".devpilot/identity/server_rbac_policy_catalog.json")
+        for rel in required:
+            p = self.root / rel
+            require(p.is_file() and sha(p.read_bytes()) == self.pins.get(rel), "AUTHORITY_REBIND_REQUIRED")
+        # Interpret the existing registry/graph, not a competing registry.
+        reg = load_documentation_source_registry(self.root)
+        graph = DocumentationAuthorityGraph(self.root)
+        require(bool(reg.registry_id and graph.payload.get("graph_id")), "AUTHORITY_REBIND_REQUIRED")
+        return reg, graph
+
+    def miasi_scope(self, principal: AuthenticatedPrincipal, workspace_id: str, *, facts: ProjectFacts):
+        self._check_pins()
+        binding, state = self._scope(principal, workspace_id)
+        require(facts.project_id == binding.project_id and facts.state == "FROZEN" and bool(facts.evidence_refs),
+                "MIASI_SCOPE_UNKNOWN")
+        from devpilot_core.validation.artifact_profile_registry import ArtifactProfileRegistry
+        pesp = ArtifactProfileRegistry(self.root).evaluate_project_applicability(facts)
+        # Reuse existing runtime scope decision; missing persisted context is UNKNOWN/BLOCK.
+        result = MIASIApplicabilityEvaluator(self.root).evaluate_workspace(workspace_id, state.to_payload())
+        expected = next(x["applicability"] for x in pesp["standards"] if x["id"] == "MIASI")
+        consistent = (expected == "NOT_APPLICABLE" and result.status == "NOT_APPLICABLE") or (
+            expected == "REQUIRED" and result.status == "APPLICABLE")
+        require(consistent, "MIASI_SCOPE_UNKNOWN")
+        findings = MiasiRegistryValidator(self.root).validate_all() if result.status == "APPLICABLE" else None
+        return {"scope": result.status, "gate": result.gate_status, "evidence_refs": list(result.evidence_refs),
+                "registry_ok": findings.ok if findings else None, "write_allowed": False,
+                "pesp_fingerprint": pesp["fingerprint"]}
+
+    def authorize_sources(self, principal: AuthenticatedPrincipal, workspace_id: str,
+                          requests: tuple[SourceRequest, ...]) -> dict:
+        # Check before reading source bytes. A read is not permission for egress/write.
+        require(bool(requests) and all(isinstance(r, SourceRequest) for r in requests), "SOURCE_SCOPE_BLOCK")
+        require(all(r.workspace_id == workspace_id for r in requests), "SOURCE_SCOPE_BLOCK")
+        require(len({r.source_id for r in requests}) == len(requests), "SOURCE_AUTHORITY_BLOCK")
+        reg, graph = self._check_pins()
+        binding, state = self._scope(principal, workspace_id)
+        require(state.revalidation.get("status") in {"NOT_REQUIRED", "RESOLVED"}, "SOURCE_AUTHORITY_BLOCK")
+        out = []
+        for r in requests:
+            require(type(r.state_sequence) is int and r.state_sequence == state.sequence and
+                    isinstance(r.source_id, str) and _ID.fullmatch(r.source_id) is not None and
+                    isinstance(r.expected_sha256, str) and _SHA.fullmatch(r.expected_sha256) is not None,
+                    "SOURCE_BINDING_STALE")
+            matches = [a for a in state.artifacts if a.get("artifact_id") == r.source_id]
+            require(len(matches) == 1 and matches[0].get("lifecycle") == "FROZEN", "SOURCE_AUTHORITY_BLOCK")
+            a = matches[0]; loc = a.get("source_ref")
+            require(isinstance(loc, str) and loc and "\\" not in loc and ":" not in loc,
+                    "SOURCE_SCOPE_BLOCK")
+            posix = PurePosixPath(loc)
+            require(not posix.is_absolute() and ".." not in posix.parts and posix.parts[0] == "docs"
+                    and posix.suffix.lower() in {".md", ".txt", ".json"}, "SOURCE_SCOPE_BLOCK")
+            # Where PRODUCT has an explicit global doc mapping for this same workspace,
+            # do not treat inactive/historical or superseded graph entries as authoritative.
+            if binding.root == self.root:
+                docs = [x for x in reg.documents if x.path == loc]
+                nodes = [x for x in graph.nodes if x.path == loc]
+                if docs:
+                    require(len(docs) == 1 and docs[0].lifecycle == "active" and
+                            docs[0].classification in {"source-of-truth", "machine-readable-source"},
+                            "SOURCE_AUTHORITY_BLOCK")
+                if nodes:
+                    require(any(n.authority_kind == "current-active" and n.lifecycle == "active" and
+                                n in graph.current_authorities(n.subject) for n in nodes), "SOURCE_AUTHORITY_BLOCK")
+            fp = [f.get("sha256") for f in state.source_fingerprints if f.get("source_ref") == loc]
+            require(len(fp) == 1 and fp[0] == a.get("fingerprint") == r.expected_sha256,
+                    "SOURCE_AUTHORITY_BLOCK")
+            path = binding.root.joinpath(*posix.parts)
+            cur = binding.root
+            for part in posix.parts:
+                cur = cur / part
+                require(not cur.is_symlink() and not getattr(cur, "is_junction", lambda: False)(), "SOURCE_SCOPE_BLOCK")
+            try:
+                path.resolve(strict=True).relative_to(binding.root)
+                require(PathGuard(binding.root).evaluate(path, action="read").effect == PolicyEffect.ALLOW,
+                        "SOURCE_SCOPE_BLOCK")
+                require(path.is_file(), "SOURCE_AUTHORITY_BLOCK")
+                with path.open("rb") as f:
+                    raw = f.read(4_000_001)
+                require(len(raw) <= 4_000_000 and sha(raw) == r.expected_sha256, "SOURCE_AUTHORITY_BLOCK")
+                require(SecretGuard(self.root).scan_text(raw.decode("utf-8"), subject=loc).effect == PolicyEffect.ALLOW,
+                        "SOURCE_CONTENT_BLOCK")
+            except (OSError, UnicodeError, ValueError) as exc:
+                if isinstance(exc, IdentityBlock):
+                    raise
+                raise IdentityBlock("SOURCE_AUTHORITY_BLOCK") from None
+            # Engineering-state sequence is binding revision, not an invented document version.
+            out.append(AuthorizedSource(workspace_id, r.source_id, r.expected_sha256,
+                        f"engineering-state:{state.sequence}", loc, "PRODUCT_FROZEN_STATE"))
+        require(self.repository.load(workspace_id) == state, "SOURCE_BINDING_STALE")
+        self._check_pins()
+        from dataclasses import asdict
+        ordered = sorted((asdict(x) for x in out), key=lambda x: x["source_id"])
+        return {"sources": ordered, "source_set_sha256": digest(ordered), "digest_version": "JSON-SORTED-UTF8-v1",
+                "write_allowed": False, "egress_allowed": False, "authority_scope": "D_STAGING_ONLY"}
+
+@dataclass(frozen=True)
+class AuthoringIntent:
+    """I01 identity DTO only; source and prompt binding are I02, RAW check I04."""
+    artifact_type: str
+    document_intent: str
+    required_obligations: tuple[str, ...]
+    forbidden_assumptions: tuple[str, ...]
+    profile_version: str
+    parent_candidate_hash: str | None = None
+
+    def validate(self, profile: ResolvedProfile) -> None:
+        require(self.artifact_type == profile.key.semantic_type and
+                self.profile_version == profile.profile_version, "PROFILE_BINDING_STALE")
+        require(self.document_intent in {"CREATE_NEW_DOCUMENT", "REFINE_EXISTING_DOCUMENT"},
+                "CONTRACT_UNREPRESENTABLE")
+        require(set(profile.obligations) <= set(self.required_obligations) and
+                bool(self.forbidden_assumptions) and all(isinstance(x, str) and x.strip() for x in
+                    (*self.required_obligations, *self.forbidden_assumptions)), "CONTRACT_UNREPRESENTABLE")
+        if self.document_intent == "REFINE_EXISTING_DOCUMENT":
+            require(isinstance(self.parent_candidate_hash, str) and _SHA.fullmatch(self.parent_candidate_hash) is not None,
+                    "CONTRACT_UNREPRESENTABLE")
+        else:
+            require(self.parent_candidate_hash is None, "CONTRACT_UNREPRESENTABLE")

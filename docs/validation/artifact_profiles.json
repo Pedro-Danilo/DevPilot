@@ -558,5 +558,744 @@
     "This catalog controls structural Markdown profile selection only; it does not replace frontmatter, readiness, standards or semantic gates.",
     "MP-1A-02 enriches Product Vision, MVP Scope and Requirements Specification in the existing registry; no parallel profile system is introduced.",
     "Professional Product Definition profiles use additive metadata and preserve legacy filename/path/heading selection compatibility."
-  ]
+  ],
+  "authoring_bindings": {
+    "contract_version": "1.0.0",
+    "enabled_by_default": false,
+    "bindings": [
+      {
+        "semantic_type": "discovery",
+        "aliases": [],
+        "stage": "PROBLEM_DISCOVERY",
+        "profile_id": "discovery",
+        "profile_version": "1.0.0",
+        "structural_profile_id": "generic-markdown",
+        "structural_profile_version": "1.0.0",
+        "required_headings": [
+          "Contexto de negocio",
+          "Problema",
+          "Actores y flujo actual",
+          "Resultados esperados",
+          "Restricciones",
+          "Incertidumbres",
+          "Trazabilidad"
+        ],
+        "obligations": [
+          "business_context",
+          "core_problem",
+          "pain_points",
+          "owner_role",
+          "users_and_stakeholders",
+          "current_workflow",
+          "candidate_outcomes",
+          "constraints",
+          "unknowns",
+          "source_traceability"
+        ],
+        "rubric": {
+          "id": "discovery",
+          "version": "IE-I01-1.0.0",
+          "source_version": "E2E-PB05-LAB-EXTENSION-v1",
+          "slots": [
+            "business_context",
+            "core_problem",
+            "pain_points",
+            "owner_role",
+            "users_and_stakeholders",
+            "current_workflow",
+            "candidate_outcomes",
+            "constraints",
+            "unknowns",
+            "source_traceability"
+          ],
+          "anchors": [
+            "0: absent or contradicted",
+            "1: largely incorrect or unsupported",
+            "2: partially addressed with significant gaps",
+            "3: adequate and supported with reservations",
+            "4: solid and independently checkable",
+            "5: exceptional, comprehensive and verifiable"
+          ]
+        },
+        "source_sha256": "371bede4e269fcafac165627b6fe5ed1e3df1101505ebc54d86dd4eb8945290d",
+        "source_profile_version": "PB08-LAB-PROFILE-v1",
+        "source_status": "BOUND_FOR_OFFLINE_REGRESSION",
+        "mip_artifact_ids": [
+          "mip.artifact.phase01.01"
+        ],
+        "source_member": "PB08_BINDINGS.json",
+        "source_row": 0
+      },
+      {
+        "semantic_type": "business-case",
+        "aliases": [],
+        "stage": "BUSINESS_ANALYSIS",
+        "profile_id": "business-case",
+        "profile_version": "1.0.0",
+        "structural_profile_id": "business-case",
+        "structural_profile_version": "1.0.0",
+        "required_headings": [
+          "propósito",
+          "problema",
+          "justificación",
+          "beneficios",
+          "riesgos"
+        ],
+        "obligations": [
+          "problem_cost",
+          "business_value",
+          "expected_benefits",
+          "feasibility",
+          "alternatives",
+          "operational_costs",
+          "success_measures",
+          "business_risks",
+          "unknowns",
+          "source_traceability"
+        ],
+        "rubric": {
+          "id": "business-case",
+          "version": "IE-I01-1.0.0",
+          "source_version": "PB08-LAB-BINDING-v1",
+          "slots": [
+            "problem_cost",
+            "business_value",
+            "expected_benefits",
+            "feasibility",
+            "alternatives",
+            "operational_costs",
+            "success_measures",
+            "business_risks",
+            "unknowns",
+            "source_traceability"
+          ],
+          "anchors": [
+            "0: absent or contradicted",
+            "1: largely incorrect or unsupported",
+            "2: partially addressed with significant gaps",
+            "3: adequate and supported with reservations",
+            "4: solid and independently checkable",
+            "5: exceptional, comprehensive and verifiable"
+          ]
+        },
+        "source_sha256": "371bede4e269fcafac165627b6fe5ed1e3df1101505ebc54d86dd4eb8945290d",
+        "source_profile_version": "CAPTURE_V1",
+        "source_status": "BOUND_FOR_OFFLINE_REGRESSION",
+        "mip_artifact_ids": [
+          "mip.artifact.phase02.01"
+        ],
+        "source_member": "PB08_BINDINGS.json",
+        "source_row": 1
+      },
+      {
+        "semantic_type": "stakeholders",
+        "aliases": [],
+        "stage": "STAKEHOLDERS",
+        "profile_id": "stakeholders",
+        "profile_version": "1.0.0",
+        "structural_profile_id": "generic-markdown",
+        "structural_profile_version": "1.0.0",
+        "required_headings": [
+          "Actores y roles",
+          "Intereses e influencia",
+          "Autoridad y decisiones",
+          "Interacciones de datos",
+          "Comunicación",
+          "Incertidumbres",
+          "Trazabilidad"
+        ],
+        "obligations": [
+          "owner_identification",
+          "direct_users",
+          "clients_context",
+          "external_parties",
+          "interests",
+          "decision_rights",
+          "data_interactions",
+          "communication",
+          "unknowns",
+          "source_traceability"
+        ],
+        "rubric": {
+          "id": "stakeholders",
+          "version": "IE-I01-1.0.0",
+          "source_version": "PB08-LAB-BINDING-v1",
+          "slots": [
+            "owner_identification",
+            "direct_users",
+            "clients_context",
+            "external_parties",
+            "interests",
+            "decision_rights",
+            "data_interactions",
+            "communication",
+            "unknowns",
+            "source_traceability"
+          ],
+          "anchors": [
+            "0: absent or contradicted",
+            "1: largely incorrect or unsupported",
+            "2: partially addressed with significant gaps",
+            "3: adequate and supported with reservations",
+            "4: solid and independently checkable",
+            "5: exceptional, comprehensive and verifiable"
+          ]
+        },
+        "source_sha256": "371bede4e269fcafac165627b6fe5ed1e3df1101505ebc54d86dd4eb8945290d",
+        "source_profile_version": "PB08-LAB-PROFILE-v1",
+        "source_status": "BOUND_FOR_OFFLINE_REGRESSION",
+        "mip_artifact_ids": [
+          "mip.artifact.phase03.01"
+        ],
+        "source_member": "PB08_BINDINGS.json",
+        "source_row": 2
+      },
+      {
+        "semantic_type": "product-vision",
+        "aliases": [],
+        "stage": "BUSINESS_ANALYSIS",
+        "profile_id": "product-vision",
+        "profile_version": "1.0.0",
+        "structural_profile_id": "product-vision",
+        "structural_profile_version": "1.1.0",
+        "required_headings": [
+          "resumen ejecutivo",
+          "problema",
+          "visión",
+          "mvp",
+          "indicadores"
+        ],
+        "obligations": [
+          "problem_definition",
+          "target_beneficiaries",
+          "user_needs",
+          "value_proposition",
+          "business_objectives",
+          "success_measures",
+          "business_constraints",
+          "privacy_and_safety",
+          "assumptions_unknowns",
+          "source_traceability"
+        ],
+        "rubric": {
+          "id": "product-vision",
+          "version": "IE-I01-1.0.0",
+          "source_version": "E2E-PB04-G-v1",
+          "slots": [
+            "problem_definition",
+            "target_beneficiaries",
+            "user_needs",
+            "value_proposition",
+            "business_objectives",
+            "success_measures",
+            "business_constraints",
+            "privacy_and_safety",
+            "assumptions_unknowns",
+            "source_traceability"
+          ],
+          "anchors": [
+            "0: absent or contradicted",
+            "1: largely incorrect or unsupported",
+            "2: partially addressed with significant gaps",
+            "3: adequate and supported with reservations",
+            "4: solid and independently checkable",
+            "5: exceptional, comprehensive and verifiable"
+          ]
+        },
+        "source_sha256": "371bede4e269fcafac165627b6fe5ed1e3df1101505ebc54d86dd4eb8945290d",
+        "source_profile_version": "1.1.0",
+        "source_status": "BOUND_FOR_OFFLINE_REGRESSION",
+        "mip_artifact_ids": [
+          "mip.artifact.phase02.02"
+        ],
+        "source_member": "PB08_BINDINGS.json",
+        "source_row": 3
+      },
+      {
+        "semantic_type": "mvp-scope",
+        "aliases": [],
+        "stage": "BUSINESS_ANALYSIS",
+        "profile_id": "mvp-scope",
+        "profile_version": "1.0.0",
+        "structural_profile_id": "mvp-scope",
+        "structural_profile_version": "1.1.0",
+        "required_headings": [
+          "mvp",
+          "mvp+",
+          "out of scope",
+          "criterios"
+        ],
+        "obligations": [
+          "in_scope",
+          "out_of_scope",
+          "priorities",
+          "mvp_boundaries",
+          "dependencies",
+          "constraints",
+          "risk_register",
+          "acceptance_criteria",
+          "change_control",
+          "source_traceability"
+        ],
+        "rubric": {
+          "id": "mvp-scope",
+          "version": "IE-I01-1.0.0",
+          "source_version": "E2E-PB04-G-v1",
+          "slots": [
+            "in_scope",
+            "out_of_scope",
+            "priorities",
+            "mvp_boundaries",
+            "dependencies",
+            "constraints",
+            "risk_register",
+            "acceptance_criteria",
+            "change_control",
+            "source_traceability"
+          ],
+          "anchors": [
+            "0: absent or contradicted",
+            "1: largely incorrect or unsupported",
+            "2: partially addressed with significant gaps",
+            "3: adequate and supported with reservations",
+            "4: solid and independently checkable",
+            "5: exceptional, comprehensive and verifiable"
+          ]
+        },
+        "source_sha256": "371bede4e269fcafac165627b6fe5ed1e3df1101505ebc54d86dd4eb8945290d",
+        "source_profile_version": "1.1.0",
+        "source_status": "BOUND_FOR_OFFLINE_REGRESSION",
+        "mip_artifact_ids": [
+          "mip.artifact.phase02.03"
+        ],
+        "source_member": "PB08_BINDINGS.json",
+        "source_row": 4
+      },
+      {
+        "semantic_type": "requirements-specification",
+        "aliases": [
+          "requirements"
+        ],
+        "stage": "REQUIREMENTS",
+        "profile_id": "requirements-specification",
+        "profile_version": "1.0.0",
+        "structural_profile_id": "requirements-specification",
+        "structural_profile_version": "1.1.0",
+        "required_headings": [
+          "propósito",
+          "alcance",
+          "requerimientos funcionales del mvp",
+          "requerimientos no funcionales",
+          "criterios de bloqueo"
+        ],
+        "obligations": [
+          "functional_requirements",
+          "nonfunctional_requirements",
+          "testability",
+          "consistency",
+          "negative_scenarios",
+          "security_requirements",
+          "data_requirements",
+          "permissions",
+          "traceability",
+          "ambiguity_management"
+        ],
+        "rubric": {
+          "id": "requirements",
+          "version": "IE-I01-1.0.0",
+          "source_version": "E2E-PB04-G-v1",
+          "slots": [
+            "functional_requirements",
+            "nonfunctional_requirements",
+            "testability",
+            "consistency",
+            "negative_scenarios",
+            "security_requirements",
+            "data_requirements",
+            "permissions",
+            "traceability",
+            "ambiguity_management"
+          ],
+          "anchors": [
+            "0: absent or contradicted",
+            "1: largely incorrect or unsupported",
+            "2: partially addressed with significant gaps",
+            "3: adequate and supported with reservations",
+            "4: solid and independently checkable",
+            "5: exceptional, comprehensive and verifiable"
+          ]
+        },
+        "source_sha256": "119e3970057661396449a9b8c5e3010b90cfa5e13934ec6f9de7e5c0abf5abcd",
+        "source_profile_version": "1.1.0",
+        "source_status": "APPROVED_D_ONLY_DEFINITION",
+        "mip_artifact_ids": [
+          "mip.artifact.phase04.01"
+        ],
+        "source_member": "PB09_BINDINGS.json",
+        "source_row": 0
+      },
+      {
+        "semantic_type": "domain-rules",
+        "aliases": [],
+        "stage": "REQUIREMENTS",
+        "profile_id": "domain-rules",
+        "profile_version": "1.0.0",
+        "structural_profile_id": "generic-markdown",
+        "structural_profile_version": "1.0.0",
+        "required_headings": [
+          "propósito",
+          "alcance",
+          "reglas del dominio",
+          "excepciones y decisiones pendientes",
+          "trazabilidad"
+        ],
+        "obligations": [
+          "domain_operations",
+          "domain_invariants",
+          "idempotency",
+          "state_transitions",
+          "authorization",
+          "correction_authority",
+          "privacy_and_data",
+          "negative_cases",
+          "exceptions_and_decisions",
+          "source_traceability"
+        ],
+        "rubric": {
+          "id": "domain-rules",
+          "version": "IE-I01-1.0.0",
+          "source_version": "PB09-H1-RUBRIC-v1",
+          "slots": [
+            "domain_operations",
+            "domain_invariants",
+            "idempotency",
+            "state_transitions",
+            "authorization",
+            "correction_authority",
+            "privacy_and_data",
+            "negative_cases",
+            "exceptions_and_decisions",
+            "source_traceability"
+          ],
+          "anchors": [
+            "0: absent or contradicted",
+            "1: largely incorrect or unsupported",
+            "2: partially addressed with significant gaps",
+            "3: adequate and supported with reservations",
+            "4: solid and independently checkable",
+            "5: exceptional, comprehensive and verifiable"
+          ]
+        },
+        "source_sha256": "119e3970057661396449a9b8c5e3010b90cfa5e13934ec6f9de7e5c0abf5abcd",
+        "source_profile_version": "PB09-H1-EXTERNAL-v1",
+        "source_status": "APPROVED_D_ONLY_DEFINITION",
+        "mip_artifact_ids": [],
+        "source_member": "PB09_BINDINGS.json",
+        "source_row": 1
+      },
+      {
+        "semantic_type": "risk-register",
+        "aliases": [],
+        "stage": "RISK_ANALYSIS",
+        "profile_id": "risk-register",
+        "profile_version": "1.0.0",
+        "structural_profile_id": "generic-markdown",
+        "structural_profile_version": "1.0.0",
+        "required_headings": [
+          "propósito",
+          "alcance",
+          "registro de riesgos",
+          "decisiones pendientes",
+          "trazabilidad"
+        ],
+        "obligations": [
+          "risk_identification",
+          "risk_causes",
+          "impact",
+          "likelihood_uncertainty",
+          "prioritization",
+          "mitigation",
+          "responsibility",
+          "residual_risk",
+          "triggers_and_review",
+          "source_traceability"
+        ],
+        "rubric": {
+          "id": "risk-register",
+          "version": "IE-I01-1.0.0",
+          "source_version": "PB09-H1-RUBRIC-v1",
+          "slots": [
+            "risk_identification",
+            "risk_causes",
+            "impact",
+            "likelihood_uncertainty",
+            "prioritization",
+            "mitigation",
+            "responsibility",
+            "residual_risk",
+            "triggers_and_review",
+            "source_traceability"
+          ],
+          "anchors": [
+            "0: absent or contradicted",
+            "1: largely incorrect or unsupported",
+            "2: partially addressed with significant gaps",
+            "3: adequate and supported with reservations",
+            "4: solid and independently checkable",
+            "5: exceptional, comprehensive and verifiable"
+          ]
+        },
+        "source_sha256": "119e3970057661396449a9b8c5e3010b90cfa5e13934ec6f9de7e5c0abf5abcd",
+        "source_profile_version": "PB09-H1-EXTERNAL-v1",
+        "source_status": "APPROVED_D_ONLY_DEFINITION",
+        "mip_artifact_ids": [
+          "mip.artifact.phase05.01"
+        ],
+        "source_member": "PB09_BINDINGS.json",
+        "source_row": 2
+      },
+      {
+        "semantic_type": "acceptance-scenarios",
+        "aliases": [],
+        "stage": "REQUIREMENTS",
+        "profile_id": "acceptance-scenarios",
+        "profile_version": "1.0.0",
+        "structural_profile_id": "generic-markdown",
+        "structural_profile_version": "1.0.0",
+        "required_headings": [
+          "propósito",
+          "alcance",
+          "escenarios de aceptación",
+          "criterios de bloqueo",
+          "trazabilidad"
+        ],
+        "obligations": [
+          "requirements_coverage",
+          "negative_tests",
+          "integration_tests",
+          "data_and_fixtures",
+          "recovery",
+          "idempotency",
+          "security_tests",
+          "automation",
+          "exit_criteria",
+          "evidence_links"
+        ],
+        "rubric": {
+          "id": "test-strategy",
+          "version": "IE-I01-1.0.0",
+          "source_version": "E2E-PB04-G-v1",
+          "slots": [
+            "requirements_coverage",
+            "negative_tests",
+            "integration_tests",
+            "data_and_fixtures",
+            "recovery",
+            "idempotency",
+            "security_tests",
+            "automation",
+            "exit_criteria",
+            "evidence_links"
+          ],
+          "anchors": [
+            "0: absent or contradicted",
+            "1: largely incorrect or unsupported",
+            "2: partially addressed with significant gaps",
+            "3: adequate and supported with reservations",
+            "4: solid and independently checkable",
+            "5: exceptional, comprehensive and verifiable"
+          ]
+        },
+        "source_sha256": "119e3970057661396449a9b8c5e3010b90cfa5e13934ec6f9de7e5c0abf5abcd",
+        "source_profile_version": "PB09-H1-EXTERNAL-v1",
+        "source_status": "APPROVED_D_ONLY_DEFINITION",
+        "mip_artifact_ids": [],
+        "source_member": "PB09_BINDINGS.json",
+        "source_row": 3
+      },
+      {
+        "semantic_type": "architecture-document",
+        "aliases": [
+          "architecture"
+        ],
+        "stage": "ARCHITECTURE",
+        "profile_id": "architecture-document",
+        "profile_version": "1.0.0",
+        "structural_profile_id": "architecture-document",
+        "structural_profile_version": "1.0.0",
+        "required_headings": [
+          "propósito",
+          "alcance",
+          "drivers",
+          "componentes",
+          "riesgos"
+        ],
+        "obligations": [
+          "quality_drivers",
+          "component_boundaries",
+          "runtime_mechanisms",
+          "data_flow",
+          "failure_modes",
+          "security_controls",
+          "architecture_alternatives",
+          "tradeoffs",
+          "adr_evidence",
+          "traceability"
+        ],
+        "rubric": {
+          "id": "architecture",
+          "version": "IE-I01-1.0.0",
+          "source_version": "E2E-PB04-G-v1",
+          "slots": [
+            "quality_drivers",
+            "component_boundaries",
+            "runtime_mechanisms",
+            "data_flow",
+            "failure_modes",
+            "security_controls",
+            "architecture_alternatives",
+            "tradeoffs",
+            "adr_evidence",
+            "traceability"
+          ],
+          "anchors": [
+            "0: absent or contradicted",
+            "1: largely incorrect or unsupported",
+            "2: partially addressed with significant gaps",
+            "3: adequate and supported with reservations",
+            "4: solid and independently checkable",
+            "5: exceptional, comprehensive and verifiable"
+          ]
+        },
+        "source_sha256": "0408f152dec1d69fbf6c5d9da81e7880d645dfbc20c197f9926fb0dd1cf7f94d",
+        "source_profile_version": "CAPTURE_V1",
+        "source_status": "PROPOSED_BINDING_I00_D_ONLY",
+        "mip_artifact_ids": [
+          "mip.artifact.phase06.01"
+        ],
+        "source_member": "PB10_PROFILE_RUBRIC_BINDINGS.json",
+        "source_row": 0
+      },
+      {
+        "semantic_type": "technology-options",
+        "aliases": [],
+        "stage": "ARCHITECTURE",
+        "profile_id": "technology-options",
+        "profile_version": "1.0.0",
+        "structural_profile_id": "generic-markdown",
+        "structural_profile_version": "1.0.0",
+        "required_headings": [
+          "propósito",
+          "alternativas",
+          "criterios",
+          "riesgos",
+          "decisiones pendientes",
+          "trazabilidad"
+        ],
+        "obligations": [
+          "functional_fit",
+          "quality_attribute_fit",
+          "transaction_and_concurrency",
+          "data_integrity_and_migrations",
+          "security_and_privacy",
+          "operability_recovery",
+          "cost_evidence_and_tco",
+          "maintainability_and_skill_fit",
+          "alternatives_tradeoffs",
+          "source_traceability_and_decision_governance"
+        ],
+        "rubric": {
+          "id": "technology-options",
+          "version": "IE-I01-1.0.0",
+          "source_version": "PB10-H1-TECH-v1",
+          "slots": [
+            "functional_fit",
+            "quality_attribute_fit",
+            "transaction_and_concurrency",
+            "data_integrity_and_migrations",
+            "security_and_privacy",
+            "operability_recovery",
+            "cost_evidence_and_tco",
+            "maintainability_and_skill_fit",
+            "alternatives_tradeoffs",
+            "source_traceability_and_decision_governance"
+          ],
+          "anchors": [
+            "0: absent or contradicted",
+            "1: largely incorrect or unsupported",
+            "2: partially addressed with significant gaps",
+            "3: adequate and supported with reservations",
+            "4: solid and independently checkable",
+            "5: exceptional, comprehensive and verifiable"
+          ]
+        },
+        "source_sha256": "0408f152dec1d69fbf6c5d9da81e7880d645dfbc20c197f9926fb0dd1cf7f94d",
+        "source_profile_version": "PB10-H1-EXTERNAL-v1",
+        "source_status": "PROPOSED_BINDING_I00_D_ONLY",
+        "mip_artifact_ids": [],
+        "source_member": "PB10_PROFILE_RUBRIC_BINDINGS.json",
+        "source_row": 1
+      },
+      {
+        "semantic_type": "adr-index",
+        "aliases": [],
+        "stage": "ARCHITECTURE",
+        "profile_id": "adr-index",
+        "profile_version": "1.0.0",
+        "structural_profile_id": "generic-markdown",
+        "structural_profile_version": "1.0.0",
+        "required_headings": [
+          "propósito",
+          "inventario de adr",
+          "alternativas",
+          "dependencias",
+          "decisiones pendientes",
+          "trazabilidad"
+        ],
+        "obligations": [
+          "decision_context",
+          "alternatives",
+          "decision_status",
+          "rationale",
+          "consequences",
+          "dependencies",
+          "risk_privacy",
+          "validation_evidence",
+          "reversibility",
+          "source_traceability"
+        ],
+        "rubric": {
+          "id": "adr-index",
+          "version": "IE-I01-1.0.0",
+          "source_version": "PB10-H1-ADR-INDEX-v1",
+          "slots": [
+            "decision_context",
+            "alternatives",
+            "decision_status",
+            "rationale",
+            "consequences",
+            "dependencies",
+            "risk_privacy",
+            "validation_evidence",
+            "reversibility",
+            "source_traceability"
+          ],
+          "anchors": [
+            "0: absent or contradicted",
+            "1: largely incorrect or unsupported",
+            "2: partially addressed with significant gaps",
+            "3: adequate and supported with reservations",
+            "4: solid and independently checkable",
+            "5: exceptional, comprehensive and verifiable"
+          ]
+        },
+        "source_sha256": "0408f152dec1d69fbf6c5d9da81e7880d645dfbc20c197f9926fb0dd1cf7f94d",
+        "source_profile_version": "PB10-H1-EXTERNAL-v1",
+        "source_status": "PROPOSED_BINDING_I00_D_ONLY",
+        "mip_artifact_ids": [],
+        "source_member": "PB10_PROFILE_RUBRIC_BINDINGS.json",
+        "source_row": 2
+      }
+    ]
+  }
 }
