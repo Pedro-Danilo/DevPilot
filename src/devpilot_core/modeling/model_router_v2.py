@@ -111,6 +111,10 @@ class ModelRouterV2:
         self._model_rows = {str(row["model_id"]): row for row in catalog.payload["models"]}
         self._catalog_order = {str(row["access_route_id"]): index for index, row in enumerate(catalog.payload["access_routes"])}
 
+    def route_authoring_d(self, request, policy):
+        from devpilot_core.modeling.authoring_d import select_d
+        return select_d(self, request, policy)
+
     def route(
         self,
         request: ModelRoutingRequest,
@@ -120,6 +124,7 @@ class ModelRouterV2:
         budget_usage: Mapping[str, BudgetScopeUsage] | None = None,
         estimated_input_tokens: int = 0,
         estimated_output_tokens: int = 0,
+        exact_access_route_id: str | None = None,
     ) -> GovernedModelRouteDecision:
         if not request.workload_id.strip():
             return GovernedModelRouteDecision(request.workload_id, "blocked", blocked_reason="workload-id-required")
@@ -132,6 +137,8 @@ class ModelRouterV2:
         rejected_before_selection: list[str] = []
 
         for route_row in self.catalog.payload["access_routes"]:
+            if exact_access_route_id is not None and route_row["access_route_id"] != exact_access_route_id:
+                continue
             route = self.catalog.access_route(str(route_row["access_route_id"]))
             assert route is not None
             state = runtime.get(route.access_route_id)

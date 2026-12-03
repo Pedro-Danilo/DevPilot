@@ -185,3 +185,9 @@ class CostGuard:
             rule_id="COSTGUARD_TOKEN_BUDGET_PASS",
             metadata=metadata,
         )
+
+    def authoring_reservation_d(self, token_budget_policy, *, workspace_id, clock=None):
+        """Construct the joint D fixture ledger under PRODUCT CostGuard ownership."""
+        from devpilot_core.policy.authoring_budget import JointAuthoringBudget
+        from time import time
+        return JointAuthoringBudget(token_budget_policy, workspace_id=workspace_id, clock=clock or time)

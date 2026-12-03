@@ -154,6 +154,11 @@ class ModelAdapterRouter:
             findings=[Finding(id="MODEL_LOCAL_HEALTH_NOT_IMPLEMENTED", message="This local provider health check is planned for a later sprint.", severity=Severity.WARNING)],
         )
 
+    @staticmethod
+    def generate_authoring_d(router, request, binding, ledger, permit, policy):
+        from devpilot_core.modeling.authoring_d import generate_d
+        return generate_d(router, request, binding, ledger, permit, policy)
+
     def generate(self, *, prompt: str, provider: str = "mock", model: str | None = None) -> CommandResult:
         return self._run(ModelCallRequest(task=ModelTask.GENERATE, prompt=prompt, provider=provider, model=model))
 
