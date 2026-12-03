@@ -501,3 +501,11 @@ def offline_section_proposal(packet: Mapping[str, Any], *, section_id: str,
             "actor": "OFFLINE_SIMULATED_CONSUMER", "quality_level": "REVIEW_REQUIRED",
             "external_api_used": False, "professional_reviewed": False,
             "requires_authenticated_owner_review": True}
+
+
+def candidate_quality_d(candidate,context,*,intent=None,coverage=(),enabled=False):
+    """Explicit generic D route under the same PRODUCT quality owner."""
+    from devpilot_core.policy.authoring_budget import require
+    from .authoring_quality_d import q1
+    require(enabled is True,'AUTHORING_D_FLAG_OFF')
+    return q1(candidate,context,intent=intent,coverage=coverage)

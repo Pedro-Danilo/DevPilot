@@ -94,17 +94,32 @@ def generate_d(router,request,binding,ledger,permit,policy):
         require(guard.scan_text(request.payload.decode(),subject='authoring:D').effect.value!='block','INPUT_GUARD_BLOCK')
     require(CostGuard(CostPolicy()).evaluate(external_api=False,provider='mock',estimated_cost_usd=0).effect.value=='allow','COST_BLOCK')
     planned=ledger.begin(permit,principal_ref=request.principal_ref,role=request.role,workspace_id=request.workspace_id,request_sha256=request.request_sha256,route_sha256=binding.sha256)
+    # Preserve exactly the UTF-8 bytes delivered by the D adapter BEFORE
+    # checking completion, output limits or accounting. An empty response is
+    # distinct from no response. No stream reconstruction or retry.
+    raw=None
+    finish='NO_RESPONSE'
+    trusted=False
     try:
         require(planned.attempt_id==request.attempt_id and planned.input_tokens==request.max_input_tokens and planned.output_tokens==request.max_output_tokens,'ATTEMPT_BINDING_INVALID')
-        # Explicit JSON framing only for the legacy single-prompt mock. No claim of live multi-message compatibility.
         config=ModelProviderConfig('mock',ModelProviderKind.MOCK,True,binding.model_id)
         call=ModelCallRequest(task=ModelTask.GENERATE,prompt=request.payload.decode(),provider='mock',model=binding.model_id,dry_run=True)
         result=MockModelAdapter(config).generate(call)
-        require(result.ok and not result.external_api_used and result.provider=='mock' and result.model==binding.model_id and isinstance(result.content,str),'MOCK_RESULT_INVALID')
-        output=estimate_text_tokens(result.content); require(output<=request.max_output_tokens,'OUTPUT_CAP_EXCEEDED')
+        if isinstance(result.content,str):
+            raw=result.content.encode('utf-8',errors='strict')
+        trusted=(not result.external_api_used and result.provider=='mock' and result.model==binding.model_id and result.task==ModelTask.GENERATE)
+        finish=result.metadata.get('finish_reason','MOCK_COMPLETE' if result.ok else 'FAILED')
+        require(trusted and result.ok and raw is not None,'MOCK_RESULT_INVALID')
+        require(finish=='MOCK_COMPLETE','GENERATION_INCOMPLETE')
+        output=estimate_text_tokens(result.content)
+        require(output<=request.max_output_tokens,'OUTPUT_CAP_EXCEEDED')
         simulated=estimate_text_tokens(request.payload.decode())+output
+        ledger._record_complete_raw_d(permit,sha(raw))
         settlement=ledger.settle(permit.reservation_id,permit.attempt_id,tokens=simulated,usd='0');require(settlement=='SETTLED','SETTLEMENT_UNCERTAIN')
-    except Exception:
+    except Exception as exc:
         ledger.uncertain(permit.reservation_id,permit.attempt_id)
-        return {'status':'RESULT_UNCERTAIN','attempt_id':request.attempt_id,'raw_ref':None,'usage_real':'UNKNOWN','transport':'NO_HTTP','retry_allowed':False}
-    return {'status':'MOCK_COMPLETED_NOT_QUALITY','result':result,'attempt_id':request.attempt_id,'role':request.role,'request_sha256':request.request_sha256,'payload_sha256':sha(request.payload),'response_sha256':sha(result.content.encode()),'raw_ref':'D-IN_MEMORY:'+sha(result.content.encode()),'finish_reason':'MOCK_COMPLETE','adapter_provider_id':'mock','catalog_provider_id':binding.provider_id,'usage_real':'UNKNOWN','simulated_tokens':simulated,'external_charge_usd':'0','transport':'NO_HTTP','retry_allowed':False,'reservation_id':permit.reservation_id}
+        # Failure receipts are diagnostics, never eligible as candidates ready
+        # for evaluation. Do not leak exception payloads or use caller data as
+        # an authoritative finish reason.
+        return {'status':'RESULT_UNCERTAIN','attempt_id':request.attempt_id,'role':request.role,'request_sha256':request.request_sha256,'payload_sha256':sha(request.payload),'response_sha256':sha(raw) if raw is not None else None,'raw_bytes':raw,'raw_ref':'D-IN_MEMORY:'+sha(raw) if raw is not None else None,'finish_reason':finish if finish in ('NO_RESPONSE','MOCK_COMPLETE','TRUNCATED','FAILED','PARTIAL','TIMEOUT') else 'UNKNOWN','capture_status':'CAPTURED_INCOMPLETE' if raw is not None else 'NO_BYTES_RECEIVED','capture_trusted_adapter':trusted,'failure_code':str(exc) if type(exc) is AuthoringDenied and str(exc) in ('MOCK_RESULT_INVALID','GENERATION_INCOMPLETE','OUTPUT_CAP_EXCEEDED','SETTLEMENT_UNCERTAIN','ATTEMPT_BINDING_INVALID') else type(exc).__name__,'usage_real':'UNKNOWN','transport':'NO_HTTP','retry_allowed':False,'reservation_id':permit.reservation_id}
+    return {'status':'MOCK_COMPLETED_NOT_QUALITY','result':result,'attempt_id':request.attempt_id,'role':request.role,'request_sha256':request.request_sha256,'payload_sha256':sha(request.payload),'response_sha256':sha(raw),'raw_bytes':raw,'raw_ref':'D-IN_MEMORY:'+sha(raw),'finish_reason':'MOCK_COMPLETE','capture_status':'CAPTURED_COMPLETE','capture_trusted_adapter':True,'adapter_provider_id':'mock','catalog_provider_id':binding.provider_id,'usage_real':'UNKNOWN','simulated_tokens':simulated,'external_charge_usd':'0','transport':'NO_HTTP','retry_allowed':False,'reservation_id':permit.reservation_id}

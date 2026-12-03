@@ -159,6 +159,12 @@ class PreCodeWizardApplicationService:
         self._stage_by_id = {str(x['stage_id']): x for x in self._stages}
         self._lock = threading.RLock()
 
+    @staticmethod
+    def generate_authoring_candidate_d(ctx,router,request,binding,ledger,permit,policy,*,author_ref,enabled=False):
+        """I04 internal D port only; not registered as an API or live workflow."""
+        from .authoring_quality_d import generate_candidate
+        return generate_candidate(ctx,router,request,binding,ledger,permit,policy,author_ref=author_ref,enabled=enabled)
+
     def status(self, *, effective_roles: list[str], workspace_scopes: list[str]) -> CommandResult:
         context = self._context()
         if isinstance(context, CommandResult): return context

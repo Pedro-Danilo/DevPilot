@@ -61,6 +61,17 @@ class ArtifactReviewApplicationService:
         self.review_root = self.platform_root / review_root
         self._lock = threading.RLock()
 
+    @staticmethod
+    def refine_authoring_candidate_d(ctx,parent,critique,router,request,binding,ledger,permit,policy,*,parent_context,parent_packets,parent_reviewers,parent_reports,author_ref,arm,round_limit,enabled=False):
+        """I04 internal D proposal; no source write or approval transition."""
+        from .authoring_quality_d import refine_candidate
+        return refine_candidate(ctx,parent,critique,router,request,binding,ledger,permit,policy,parent_context=parent_context,parent_packets=parent_packets,parent_reviewers=parent_reviewers,parent_reports=parent_reports,author_ref=author_ref,arm=arm,round_limit=round_limit,enabled=enabled)
+
+    @staticmethod
+    def capture_manual_authoring_d(ctx,raw,*,author_ref,origin_mode,attempt_id,parent=None,enabled=False):
+        from .authoring_quality_d import capture_manual_d
+        return capture_manual_d(ctx,raw,author_ref=author_ref,origin_mode=origin_mode,attempt_id=attempt_id,parent=parent,enabled=enabled)
+
     def start_import(self, *, import_id: str, actor: str, actor_role: str, session_principal: str) -> CommandResult:
         got = self.imports.get(import_id=import_id)
         if not got.ok:

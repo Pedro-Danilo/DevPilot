@@ -46,6 +46,29 @@ class AttemptPlan:
     @property
     def tokens(self): return self.input_tokens+self.output_tokens
 
+
+@dataclass(frozen=True)
+class DeferredSlotD:
+    attempt_id: str
+    role: str
+    workspace_id: str
+    principal_ref: str
+    artifact_id: str
+    profile_version: str
+    source_set_sha256: str
+    root_request_sha256: str
+    root_role: str
+    input_tokens: int
+    output_tokens: int
+    cap_usd: str = '0'
+    def validate(self):
+        require(self.root_role in {'AUTHOR','REFINER'} and self.role in ROLES-{'AUTHOR',self.root_role} and all(isinstance(x,str) and x for x in (self.workspace_id,self.principal_ref,self.artifact_id,self.profile_version)) and hash_valid(self.source_set_sha256) and hash_valid(self.root_request_sha256),'INVALID_DEFERRED_SLOT')
+        self.placeholder().validate()
+    @property
+    def sha256(self):return digest(asdict(self))
+    def placeholder(self):
+        return AttemptPlan(self.attempt_id,self.role,self.sha256,self.input_tokens,self.output_tokens,self.cap_usd,'D-FIXTURE-PRICE-v1',self.sha256)
+
 @dataclass(frozen=True)
 class AttemptPermit:
     permit_id: str
@@ -86,11 +109,51 @@ class JointAuthoringBudget:
                 money+=a['actual_usd'] if a['state']=='SETTLED' else amount(a['plan'].cap_usd)
         return tokens,money
     def reserve(self, *, key, principal_ref, attempts, expires_at):
+        return self._reserve(key=key,principal_ref=principal_ref,attempts=attempts,expires_at=expires_at,deferred={},root_role="AUTHOR")
+    def reserve_pipeline_d(self, *, key, principal_ref, root_attempt, deferred_slots, expires_at):
+        """Reserve caps before RAW exists, without granting a generic permission.
+
+        Each slot is a *server-internal D-only* template. Only an exact binding
+        may subsequently acquire a permit. No changes to caps or role set.
+        """
+        slots=tuple(deferred_slots)
+        require(type(root_attempt) is AttemptPlan and root_attempt.role in {'AUTHOR','REFINER'} and
+                all(type(x) is DeferredSlotD for x in slots),'INVALID_PIPELINE_PLAN')
+        for slot in slots: slot.validate()
+        require(all(slot.workspace_id==self.workspace_id and slot.principal_ref==principal_ref and
+                    slot.root_request_sha256==root_attempt.request_sha256 and slot.root_role==root_attempt.role and
+                    slot.role not in {'AUTHOR',root_attempt.role} for slot in slots),'PIPELINE_SCOPE_MISMATCH')
+        require(len({x.attempt_id for x in slots})==len(slots),'ROLE_SET_INVALID')
+        return self._reserve(key=key,principal_ref=principal_ref,attempts=(root_attempt,*[x.placeholder() for x in slots]),expires_at=expires_at,deferred={x.attempt_id:x for x in slots},root_role=root_attempt.role)
+    def bind_pipeline_slot_d(self,rid,slot,request,binding,router,policy,*,parent_receipt):
+        """Bind exactly once after author completion; still subject to permit.
+
+        The coordinator, not a remote client, supplies the server-owned slot,
+        actual request and original parent receipt. D only; no live grant.
+        """
+        from devpilot_core.modeling.authoring_d import AuthoringRequestD, select_d, attempt_plan
+        require(type(slot) is DeferredSlotD and type(request) is AuthoringRequestD,'PIPELINE_SCOPE_MISMATCH')
+        slot.validate(); request.validate()
+        require(binding==select_d(router,request,policy) and binding.policy_sha256==self.policy_sha256,'STALE_ROUTE_OR_POLICY')
+        require((request.attempt_id,request.role,request.workspace_id,request.principal_ref,request.artifact_id,request.profile_version,request.source_set_sha256,request.max_input_tokens,request.max_output_tokens)==(slot.attempt_id,slot.role,slot.workspace_id,slot.principal_ref,slot.artifact_id,slot.profile_version,slot.source_set_sha256,slot.input_tokens,slot.output_tokens),'PIPELINE_SCOPE_MISMATCH')
+        require(type(parent_receipt) is dict and parent_receipt.get('status')=='MOCK_COMPLETED_NOT_QUALITY' and parent_receipt.get('role')==slot.root_role and parent_receipt.get('request_sha256')==slot.root_request_sha256 and parent_receipt.get('reservation_id')==rid and type(parent_receipt.get('raw_bytes')) is bytes and sha(parent_receipt['raw_bytes'])==parent_receipt.get('response_sha256'),'PARENT_RAW_NOT_COMPLETE')
+        # A concrete, already constructed request must commit to its parent.
+        # The application coordinator must independently validate packet bytes.
+        require(request.condition_sha256==digest({'template_sha256':slot.sha256,'parent_raw_sha256':parent_receipt['response_sha256']}),'PARENT_RAW_BINDING_MISMATCH')
+        plan=attempt_plan(request,binding,cap_usd=slot.cap_usd)
+        with self._lock:
+            self._expire();r=self._reservations.get(rid);require(not self._kill and r is not None and r['principal']==slot.principal_ref,'PERMIT_DENIED')
+            a=r['attempts'].get(slot.attempt_id);require(a is not None and a['state']=='RESERVED' and a.get('deferred')==slot,'DEFERRED_SLOT_DENIED')
+            author=r['attempts'].get(parent_receipt['attempt_id']);require(author is not None and author['plan'].role==slot.root_role and author['plan'].request_sha256==slot.root_request_sha256 and author['state']=='SETTLED' and author.get('complete_raw_sha256')==parent_receipt['response_sha256'],'PARENT_RAW_NOT_COMPLETE')
+            require(a['plan']==slot.placeholder(),'DEFERRED_SLOT_ALREADY_BOUND')
+            a['plan']=plan;a['deferred']=None;a['template_sha256']=slot.sha256;a['parent_raw_sha256']=parent_receipt['response_sha256']
+            return plan
+    def _reserve(self, *, key, principal_ref, attempts, expires_at,deferred,root_role):
         require(isinstance(key,str) and bool(key) and isinstance(principal_ref,str) and bool(principal_ref) and type(expires_at) is int,'INVALID_RESERVATION')
         attempts=tuple(attempts); require(3<=len(attempts)<=5 and all(type(a) is AttemptPlan for a in attempts),'INVALID_PLAN')
         for a in attempts:a.validate()
-        require(MANDATORY<=set(a.role for a in attempts) and len({a.role for a in attempts})==len(attempts) and len({a.attempt_id for a in attempts})==len(attempts),'ROLE_SET_INVALID')
-        signature=digest({'principal':principal_ref,'attempts':[asdict(a) for a in attempts],'expires':expires_at,'policy':self.policy_sha256,'workspace':self.workspace_id})
+        require((MANDATORY-{'AUTHOR'}|{root_role})<=set(a.role for a in attempts) and len({a.role for a in attempts})==len(attempts) and len({a.attempt_id for a in attempts})==len(attempts),'ROLE_SET_INVALID')
+        signature=digest({'principal':principal_ref,'attempts':[asdict(a) for a in attempts],'expires':expires_at,'policy':self.policy_sha256,'workspace':self.workspace_id,'root_role':root_role,'deferred':{k:asdict(v) for k,v in sorted(deferred.items())}})
         with self._lock:
             self._expire();require(not self._kill and self._clock()<expires_at,'KILLED_OR_EXPIRED')
             if key in self._keys:
@@ -102,12 +165,12 @@ class JointAuthoringBudget:
                 if k=='request':require(all(a.tokens<=t and amount(a.cap_usd)<=c for a in attempts),'REQUEST_CAP_EXCEEDED')
                 else:require(tokens+new_tokens<=t and money+new_money<=c,'JOINT_CAP_EXCEEDED:'+k)
             rid=uuid4().hex;self._keys[key]=(signature,rid);self._attempt_ids.update(a.attempt_id for a in attempts)
-            self._reservations[rid]={'expires':expires_at,'principal':principal_ref,'attempts':{a.attempt_id:{'plan':a,'state':'RESERVED'} for a in attempts}}
+            self._reservations[rid]={'expires':expires_at,'principal':principal_ref,'attempts':{a.attempt_id:{'plan':a,'state':'RESERVED','deferred':deferred.get(a.attempt_id)} for a in attempts}}
             return rid
     def permit(self,rid,attempt_id,*,principal_ref,allowed_roles):
         with self._lock:
             self._expire();r=self._reservations.get(rid);require(not self._kill and r is not None and r['principal']==principal_ref,'PERMIT_DENIED'); a=r['attempts'].get(attempt_id)
-            require(a is not None and a['state']=='RESERVED' and a['plan'].role in allowed_roles,'PERMIT_DENIED')
+            require(a is not None and a['state']=='RESERVED' and a.get('deferred') is None and a['plan'].role in allowed_roles,'PERMIT_DENIED')
             p=a['plan'];permit=AttemptPermit(uuid4().hex,rid,attempt_id,p.role,self.workspace_id,principal_ref,p.request_sha256,p.route_sha256,self.policy_sha256,r['expires']); self._permits[permit.permit_id]=permit;return permit
     def revoke(self,permit):
         with self._lock:
@@ -118,6 +181,13 @@ class JointAuthoringBudget:
             self._expire();require(type(permit) is AttemptPermit and self._permits.get(permit.permit_id)==permit and not self._kill,'PERMIT_DENIED')
             require((principal_ref,role,workspace_id,request_sha256,route_sha256)==(permit.principal_ref,permit.role,permit.workspace_id,permit.request_sha256,permit.route_sha256) and self._clock()<permit.expires_at,'PERMIT_BINDING_MISMATCH')
             a=self._reservations[permit.reservation_id]['attempts'][permit.attempt_id];require(a['state']=='RESERVED','ATTEMPT_NOT_RETRYABLE');a['state']='INTENT';return a['plan']
+    def _record_complete_raw_d(self,permit,raw_sha256):
+        """Internal adapter boundary, before settlement; not a permission."""
+        with self._lock:
+            require(type(permit) is AttemptPermit and hash_valid(raw_sha256) and self._permits.get(permit.permit_id)==permit,'CAPTURE_BINDING_INVALID')
+            a=self._reservations[permit.reservation_id]['attempts'][permit.attempt_id]
+            require(a['state']=='INTENT' and a.get('complete_raw_sha256') is None,'CAPTURE_BINDING_INVALID')
+            a['complete_raw_sha256']=raw_sha256
     def settle(self,rid,attempt_id,*,tokens,usd):
         with self._lock:
             self._expire();a=self._reservations[rid]['attempts'][attempt_id];require(a['state']=='INTENT','SETTLEMENT_STATE_INVALID')
@@ -140,4 +210,4 @@ class JointAuthoringBudget:
     def snapshot(self,rid):
         with self._lock:
             self._expire();tokens,money=self._totals();r=self._reservations[rid]
-            return {'reservation_id':rid,'policy_sha256':self.policy_sha256,'currency':'USD','states':{k:v['state'] for k,v in r['attempts'].items()},'held_or_settled_tokens':tokens,'held_or_settled_usd':str(money),'remaining_usd':{k:str(c-money) for k,(_,c) in self._limits.items() if k!='request'},'expires_at':r['expires'],'attempts':[{'attempt_id':a['plan'].attempt_id,'role':a['plan'].role,'request_sha256':a['plan'].request_sha256,'route_sha256':a['plan'].route_sha256,'price_ref':a['plan'].price_ref,'cap_usd':str(amount(a['plan'].cap_usd)),'token_cap':a['plan'].tokens,'state':a['state'],'settled_simulated_tokens':a.get('actual_tokens'),'settled_simulated_usd':None if 'actual_usd' not in a else str(a['actual_usd']),'reconciliation_sha256':a.get('reconciliation_sha256')} for a in r['attempts'].values()],'usage_scope':'D_PROCESS_FIXTURE_ONLY'}
+            return {'reservation_id':rid,'policy_sha256':self.policy_sha256,'currency':'USD','states':{k:v['state'] for k,v in r['attempts'].items()},'held_or_settled_tokens':tokens,'held_or_settled_usd':str(money),'remaining_usd':{k:str(c-money) for k,(_,c) in self._limits.items() if k!='request'},'expires_at':r['expires'],'attempts':[{'attempt_id':a['plan'].attempt_id,'role':a['plan'].role,'request_sha256':a['plan'].request_sha256,'route_sha256':a['plan'].route_sha256,'price_ref':a['plan'].price_ref,'cap_usd':str(amount(a['plan'].cap_usd)),'token_cap':a['plan'].tokens,'state':a['state'],'binding_pending':a.get('deferred') is not None,'template_sha256':a.get('template_sha256'),'parent_raw_sha256':a.get('parent_raw_sha256'),'settled_simulated_tokens':a.get('actual_tokens'),'settled_simulated_usd':None if 'actual_usd' not in a else str(a['actual_usd']),'reconciliation_sha256':a.get('reconciliation_sha256')} for a in r['attempts'].values()],'usage_scope':'D_PROCESS_FIXTURE_ONLY'}
