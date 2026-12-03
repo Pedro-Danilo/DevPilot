@@ -231,6 +231,16 @@ class AuthoringAuthorityReader:
 
     def authorize_sources(self, principal: AuthenticatedPrincipal, workspace_id: str,
                           requests: tuple[SourceRequest, ...]) -> dict:
+        metadata, _ = self._authorize_sources_snapshot(principal, workspace_id, requests)
+        return metadata
+
+    def _authorize_sources_snapshot(self, principal: AuthenticatedPrincipal, workspace_id: str,
+                                    requests: tuple[SourceRequest, ...], *, max_total_bytes: int | None = None) -> tuple[dict, dict[str, bytes]]:
+        """Internal I02 seam: return the SAME bytes that passed authority checks.
+
+        No second unchecked filesystem read; never expose this method to clients.
+        Live authority remains disabled by the staging act.
+        """
         # Check before reading source bytes. A read is not permission for egress/write.
         require(bool(requests) and all(isinstance(r, SourceRequest) for r in requests), "SOURCE_SCOPE_BLOCK")
         require(all(r.workspace_id == workspace_id for r in requests), "SOURCE_SCOPE_BLOCK")
@@ -239,6 +249,9 @@ class AuthoringAuthorityReader:
         binding, state = self._scope(principal, workspace_id)
         require(state.revalidation.get("status") in {"NOT_REQUIRED", "RESOLVED"}, "SOURCE_AUTHORITY_BLOCK")
         out = []
+        contents = {}
+        total_bytes = 0
+        require(max_total_bytes is None or (type(max_total_bytes) is int and max_total_bytes > 0), "CONTEXT_BUDGET_INVALID")
         for r in requests:
             require(type(r.state_sequence) is int and r.state_sequence == state.sequence and
                     isinstance(r.source_id, str) and _ID.fullmatch(r.source_id) is not None and
@@ -277,8 +290,12 @@ class AuthoringAuthorityReader:
                 require(PathGuard(binding.root).evaluate(path, action="read").effect == PolicyEffect.ALLOW,
                         "SOURCE_SCOPE_BLOCK")
                 require(path.is_file(), "SOURCE_AUTHORITY_BLOCK")
+                limit = min(4_000_000, max_total_bytes-total_bytes) if max_total_bytes is not None else 4_000_000
+                require(limit > 0, "CONTEXT_INSUFFICIENT: BUDGET")
                 with path.open("rb") as f:
-                    raw = f.read(4_000_001)
+                    raw = f.read(limit+1)
+                require(max_total_bytes is None or total_bytes+len(raw) <= max_total_bytes, "CONTEXT_INSUFFICIENT: BUDGET")
+                total_bytes += len(raw)
                 require(len(raw) <= 4_000_000 and sha(raw) == r.expected_sha256, "SOURCE_AUTHORITY_BLOCK")
                 require(SecretGuard(self.root).scan_text(raw.decode("utf-8"), subject=loc).effect == PolicyEffect.ALLOW,
                         "SOURCE_CONTENT_BLOCK")
@@ -287,14 +304,15 @@ class AuthoringAuthorityReader:
                     raise
                 raise IdentityBlock("SOURCE_AUTHORITY_BLOCK") from None
             # Engineering-state sequence is binding revision, not an invented document version.
+            contents[r.source_id] = raw
             out.append(AuthorizedSource(workspace_id, r.source_id, r.expected_sha256,
                         f"engineering-state:{state.sequence}", loc, "PRODUCT_FROZEN_STATE"))
         require(self.repository.load(workspace_id) == state, "SOURCE_BINDING_STALE")
         self._check_pins()
         from dataclasses import asdict
         ordered = sorted((asdict(x) for x in out), key=lambda x: x["source_id"])
-        return {"sources": ordered, "source_set_sha256": digest(ordered), "digest_version": "JSON-SORTED-UTF8-v1",
-                "write_allowed": False, "egress_allowed": False, "authority_scope": "D_STAGING_ONLY"}
+        return ({"sources": ordered, "source_set_sha256": digest(ordered), "digest_version": "JSON-SORTED-UTF8-v1",
+                "write_allowed": False, "egress_allowed": False, "authority_scope": "D_STAGING_ONLY"}, contents)
 
 @dataclass(frozen=True)
 class AuthoringIntent:

@@ -42,6 +42,14 @@ class ContextPackV2Builder:
         self.options = options or ContextPackV2Options()
         self.secret_guard = SecretGuard()
 
+    def build_authoring(self, *, authority, principal, key, binding, brief, requests,
+                        links, budget, enabled=False):
+        """Explicit D/mock authoring branch; legacy ranked retrieval is unchanged."""
+        from devpilot_core.rag.authoring_context import build_authoring_context
+        return build_authoring_context(self.root, authority=authority, principal=principal,
+            key=key, binding=binding, brief=brief, requests=requests, links=links,
+            budget=budget, enabled=enabled)
+
     def build(self) -> CommandResult:
         findings: list[Finding] = []
         try:
