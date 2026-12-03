@@ -11,7 +11,7 @@ import difflib
 from devpilot_core.generation.contracts import (ArtifactCandidateEnvelope, CandidateOrigin,
     CandidateOriginKind, CandidateLineage, CandidateStatus, LineageReason, GenerationProvenance,
     ProviderClass, canonical_sha256)
-from devpilot_core.modeling.authoring_d import AuthoringRequestD
+from devpilot_core.modeling.authoring_d import AuthoringRequestD, RouteBindingD
 from devpilot_core.modeling.router import ModelAdapterRouter
 from devpilot_core.policy.authoring_budget import require, sha, digest, canonical, hash_valid, DeferredSlotD, ROLES
 from devpilot_core.rag.authoring_context import AuthoringContext, check_parity
@@ -38,6 +38,7 @@ class RawCandidateD:
     attempt_id: str
     author_ref: str
     parent_raw_sha256: str|None=None
+    route_sha256: str|None=None
     def verify(self):
         require(type(self.raw) is bytes and sha(self.raw)==self.physical_sha256 and
                 self.envelope.payload==self.raw.decode('utf-8') and self.envelope.content_integrity_ok(), 'RAW_INTEGRITY_BLOCK')
@@ -46,6 +47,8 @@ class RawCandidateD:
                 self.envelope.provenance.profile_ref==self.profile_version and
                 self.envelope.provenance.evidence_refs==(self.physical_sha256,self.source_set_sha256,self.rubric_version) and
                 self.envelope.status==(CandidateStatus.GENERATED if self.capture_status=='CAPTURED_COMPLETE' else CandidateStatus.PARSE_BLOCKED), 'RAW_BINDING_BLOCK')
+        if self.route_sha256 is not None:
+            require(hash_valid(self.route_sha256) and self.envelope.origin.kind==CandidateOriginKind.PROVIDER and self.envelope.origin.model_id!='mock', 'RAW_ROUTE_BINDING_BLOCK')
         if self.capture_status=='CAPTURED_COMPLETE':
             require((self.envelope.origin.kind==CandidateOriginKind.PROVIDER and self.finish_reason=='MOCK_COMPLETE') or (self.envelope.origin.kind==CandidateOriginKind.HUMAN_AUTHORED and self.finish_reason in ('MANUAL_COMPLETE','IMPORT_COMPLETE')),'RAW_INCOMPLETE')
         return self
@@ -106,6 +109,13 @@ def capture_raw(ctx,request,receipt,*,author_ref,parent=None):
     else:
         require(parent is not None and t['document_intent']=='REFINE_EXISTING_DOCUMENT' and t['parent_candidate_hash']==parent.physical_sha256,'REFINE_PARENT_REQUIRED')
         parent.verify(); require(parent.capture_status=='CAPTURED_COMPLETE' and parent.envelope.artifact_type==t['artifact_type'] and parent.source_set_sha256==request.source_set_sha256,'REFINE_PARENT_REQUIRED')
+    route=None
+    if 'route_binding' in receipt or 'route_sha256' in receipt:
+        try: route=RouteBindingD(**receipt['route_binding'])
+        except (KeyError,TypeError,ValueError): require(False,'RAW_ROUTE_BINDING_BLOCK')
+        require(route.sha256==receipt.get('route_sha256') and route.request_sha256==request.request_sha256 and route.role==request.role and route.profile_version==request.profile_version and route.access_route_id=='mock' and route.eligible_for_d and not route.eligible_for_professional,'RAW_ROUTE_BINDING_BLOCK')
+        if receipt.get('capture_trusted_adapter') is True and receipt.get('status')=='MOCK_COMPLETED_NOT_QUALITY':
+            result=receipt.get('result');require(result is not None and result.model==route.model_id and result.provider=='mock' and not result.external_api_used and result.content.encode('utf-8')==receipt.get('raw_bytes'),'RAW_ROUTE_BINDING_BLOCK')
     raw=receipt.get('raw_bytes')
     if raw is None:
         require(receipt.get('response_sha256') is None and receipt.get('status')!='MOCK_COMPLETED_NOT_QUALITY','RAW_RECEIPT_MISMATCH');return None
@@ -113,8 +123,8 @@ def capture_raw(ctx,request,receipt,*,author_ref,parent=None):
     text=raw.decode('utf-8');cid='d-'+uuid4().hex;complete=(receipt.get('status')=='MOCK_COMPLETED_NOT_QUALITY' and receipt.get('capture_status')=='CAPTURED_COMPLETE' and receipt.get('capture_trusted_adapter') is True and receipt.get('finish_reason')=='MOCK_COMPLETE')
     version=1 if parent is None else parent.envelope.version+1
     lineage=CandidateLineage(cid if parent is None else parent.envelope.lineage.root_candidate_id,None if parent is None else parent.envelope.candidate_id,None if parent is None else parent.envelope.version,LineageReason.INITIAL_GENERATION if parent is None else LineageReason.REGENERATION,author_ref)
-    env=ArtifactCandidateEnvelope(ArtifactCandidateEnvelope.SCHEMA_ID,cid,version,t['artifact_type'],text,CandidateOrigin(CandidateOriginKind.PROVIDER,ProviderClass.DETERMINISTIC,'mock','mock',author_ref),request.attempt_id,request.request_sha256,canonical_sha256(text),GenerationProvenance(prompt_ref=sha(request.payload),profile_ref=p['profile_version'],context_ref=sha(ctx.common),network_used=False,external_api_used=False,cost_usd=0,evidence_refs=(sha(raw),e['source_set_sha256'],p['rubric_version'])),lineage,CandidateStatus.GENERATED if complete else CandidateStatus.PARSE_BLOCKED)
-    return RawCandidateD(env,raw,sha(raw),sha(ctx.common),e['source_set_sha256'],p['profile_version'],p['rubric_version'],receipt['finish_reason'],'CAPTURED_COMPLETE' if complete else 'CAPTURED_INCOMPLETE',request.attempt_id,author_ref,None if parent is None else parent.physical_sha256).verify()
+    env=ArtifactCandidateEnvelope(ArtifactCandidateEnvelope.SCHEMA_ID,cid,version,t['artifact_type'],text,CandidateOrigin(CandidateOriginKind.PROVIDER,ProviderClass.DETERMINISTIC,route.provider_id if route else 'mock',route.model_id if route else 'mock',author_ref),request.attempt_id,request.request_sha256,canonical_sha256(text),GenerationProvenance(prompt_ref=sha(request.payload),profile_ref=p['profile_version'],context_ref=sha(ctx.common),network_used=False,external_api_used=False,cost_usd=0,evidence_refs=(sha(raw),e['source_set_sha256'],p['rubric_version'])),lineage,CandidateStatus.GENERATED if complete else CandidateStatus.PARSE_BLOCKED)
+    return RawCandidateD(env,raw,sha(raw),sha(ctx.common),e['source_set_sha256'],p['profile_version'],p['rubric_version'],receipt['finish_reason'],'CAPTURED_COMPLETE' if complete else 'CAPTURED_INCOMPLETE',request.attempt_id,author_ref,None if parent is None else parent.physical_sha256,route.sha256 if route else None).verify()
 
 
 def capture_manual_d(ctx,raw,*,author_ref,origin_mode,attempt_id,parent=None,enabled=False):

@@ -160,6 +160,16 @@ class PreCodeWizardApplicationService:
         self._lock = threading.RLock()
 
     @staticmethod
+    def begin_authoring_round_d(ctx,router,ledger,policy,request,slots,*,key,expires_at,author_ref,enabled=False):
+        from .authoring_engine_d import begin_round
+        return begin_round(ctx,router,ledger,policy,request,slots,key=key,expires_at=expires_at,author_ref=author_ref,enabled=enabled)
+
+    @staticmethod
+    def evaluate_authoring_round_d(ctx,round_,router,ledger,policy,*,intent,coverage,reviewers,enabled=False):
+        from .authoring_engine_d import evaluate_round
+        return evaluate_round(ctx,round_,router,ledger,policy,intent=intent,coverage=coverage,reviewers=reviewers,enabled=enabled)
+
+    @staticmethod
     def generate_authoring_candidate_d(ctx,router,request,binding,ledger,permit,policy,*,author_ref,enabled=False):
         """I04 internal D port only; not registered as an API or live workflow."""
         from .authoring_quality_d import generate_candidate

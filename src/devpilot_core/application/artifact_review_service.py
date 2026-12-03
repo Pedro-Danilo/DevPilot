@@ -62,6 +62,12 @@ class ArtifactReviewApplicationService:
         self._lock = threading.RLock()
 
     @staticmethod
+    def prepare_authoring_review_d(ctx,round_,evaluated,ledger,*,intent,coverage,reviewers,rendered,owner_bytes,current_candidate_sha256,current_candidate_id,lifecycle,lifecycle_policy_sha256,enabled=False):
+        """Prepare D evidence only; no executable plan or approval."""
+        from .authoring_engine_d import review_proposal
+        return review_proposal(ctx,round_,evaluated,ledger,intent=intent,coverage=coverage,reviewers=reviewers,rendered=rendered,owner_bytes=owner_bytes,current_candidate_sha256=current_candidate_sha256,current_candidate_id=current_candidate_id,lifecycle=lifecycle,lifecycle_policy_sha256=lifecycle_policy_sha256,enabled=enabled)
+
+    @staticmethod
     def refine_authoring_candidate_d(ctx,parent,critique,router,request,binding,ledger,permit,policy,*,parent_context,parent_packets,parent_reviewers,parent_reports,author_ref,arm,round_limit,enabled=False):
         """I04 internal D proposal; no source write or approval transition."""
         from .authoring_quality_d import refine_candidate
