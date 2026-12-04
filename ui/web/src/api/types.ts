@@ -1400,6 +1400,7 @@ export interface AuthoringDLifecycleProjection {
   approval_id?: string | null; approval_status?: string; execution_id?: string | null;
   frozen_sha256?: string | null; diff?: {content?:string} | string | null;
   successor?: Record<string,unknown> | null; professional_verified: false;
+  recovery?: {execution_id?: string | null; observation: string; retry_allowed: false};
 }
 export interface AuthoringDProjection {
   lifecycle_d?: AuthoringDLifecycleProjection;

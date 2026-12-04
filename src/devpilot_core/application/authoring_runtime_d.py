@@ -4,6 +4,7 @@ bootstrap approval is evidence of a completed action, not a fresh write grant.
 """
 from __future__ import annotations
 import base64
+from contextvars import ContextVar
 from copy import deepcopy
 from datetime import datetime, timezone
 import os
@@ -29,6 +30,8 @@ from devpilot_core.workspace.project_entry_contracts import stable_sha256
 from devpilot_core.cli_models import CommandResult, ExitCode, Finding, Severity
 
 FLAG='DEVPILOT_IE_AUTHORING_D_ACT_SHA256'
+OBS_FLAG='DEVPILOT_IE_I03_READONLY_SHA256'
+_OBSERVATION=ContextVar('ie_i03_readonly_observation',default=None)
 WORKSPACE='ie-pv-library-d'
 PINS=('.devpilot/docs_governance/source_registry.json','.devpilot/docs_governance/documentation_authority_graph.json','.devpilot/workspaces/workspace_registry.json','.devpilot/identity/server_rbac_policy_catalog.json')
 # Explicit synthetic fixture, not a semantic extraction or professional claim.
@@ -66,10 +69,27 @@ def _live_session(service,principal,session):
     require(now<_utc(live.absolute_expires_at) and (now-_utc(live.last_seen_at)).total_seconds()<live.idle_timeout_seconds,'D_RUNTIME_AUTH_BLOCK')
 
 
+def observation_enabled(): return bool(os.environ.get(OBS_FLAG))
+
+
+def _observation_grant(root):
+    raw=_read(root.parent/'c/restart_cor01/OBSERVATION_ACT.json',65536)
+    a=strict_json(raw); now=int(time.time())
+    require(sha(raw)==os.environ.get(OBS_FLAG) and set(a)=={'contract','root','workspace_id','actor_id','expires_at','i01_sha256','i02_sha256','job_id','frozen_sha256','raw_sha256','scope','model_calls','source_write'} and a['contract']=='IE-INT03-I03-READONLY/1' and a['root']==str(root) and root.name=='s' and a['workspace_id']==WORKSPACE and a['actor_id']=='local-owner' and a['scope']=='FROZEN_SUCCESSOR_OBSERVATION_ONLY' and type(a['model_calls']) is int and a['model_calls']==0 and a['source_write'] is False and type(a['expires_at']) is int and now<a['expires_at']<=now+3600,'I03_OBSERVATION_ACT_BLOCK')
+    for name,flag,key in (('I01_RUNTIME_ACT.json',FLAG,'i01_sha256'),('I02_RUNTIME_ACT.json','DEVPILOT_IE_I02_ACT_SHA256','i02_sha256')):
+        require(sha(_read(root.parent/'c'/name,65536))==a[key]==os.environ.get(flag),'I03_HISTORICAL_ACT_DRIFT')
+    return a
+
+
+def _act_time_valid(expires,hash_value,kind):
+    now=int(time.time()); grant=_OBSERVATION.get()
+    return type(expires) is int and (now<expires<=now+86400 or (grant is not None and now<grant['expires_at'] and grant[kind]==hash_value and expires<=now))
+
+
 def _act(service):
     root=service.root;require(root.name=='s','D_RUNTIME_SCOPE_BLOCK')
     raw=_read(root.parent/'c/I01_RUNTIME_ACT.json',65536); h=sha(raw);a=strict_json(raw)
-    require(h==os.environ.get(FLAG) and set(a)=={'contract','root','workspace_id','actor_id','expires_at','authority_pins','profile_sha256','catalog_sha256','business_need_sha256','route','max_calls','max_input_tokens','max_output_tokens','mock_context_window','source_write','external_http'} and a['contract']=='IE-INT03-I01-D-RUNTIME/1' and a['root']==str(root) and a['workspace_id']==WORKSPACE and a['actor_id']=='local-owner' and a['route']=='D/mock' and type(a['max_calls']) is int and a['max_calls']==1 and a['max_input_tokens']==6000 and a['max_output_tokens']==2000 and a['mock_context_window']==16384 and a['source_write'] is False and a['external_http'] is False and type(a['expires_at']) is int and int(time.time())<a['expires_at']<=int(time.time())+86400 and a['business_need_sha256']==sha(BUSINESS_NEED.encode()),'D_RUNTIME_ACT_BLOCK')
+    require(h==os.environ.get(FLAG) and set(a)=={'contract','root','workspace_id','actor_id','expires_at','authority_pins','profile_sha256','catalog_sha256','business_need_sha256','route','max_calls','max_input_tokens','max_output_tokens','mock_context_window','source_write','external_http'} and a['contract']=='IE-INT03-I01-D-RUNTIME/1' and a['root']==str(root) and a['workspace_id']==WORKSPACE and a['actor_id']=='local-owner' and a['route']=='D/mock' and type(a['max_calls']) is int and a['max_calls']==1 and a['max_input_tokens']==6000 and a['max_output_tokens']==2000 and a['mock_context_window']==16384 and a['source_write'] is False and a['external_http'] is False and _act_time_valid(a['expires_at'],h,'i01_sha256') and a['business_need_sha256']==sha(BUSINESS_NEED.encode()),'D_RUNTIME_ACT_BLOCK')
     require(set(a['authority_pins'])==set(PINS),'D_RUNTIME_ACT_BLOCK')
     return a,h
 
@@ -152,22 +172,38 @@ def _projection(service,h,principal,prepared):
 
     from .authoring_lifecycle_d import enabled as i02_enabled, projection as i02_projection
     if i02_enabled():
-        data['lifecycle_d']=i02_projection(service,principal,data)
+        lifecycle=i02_projection(service,principal,data)
+        data['lifecycle_d']=lifecycle
+        # Job state and document state are distinct. Expose the next action
+        # from the authenticated lifecycle projection, not a stale RAW hint.
+        if data['status']=='RAW_CAPTURED':
+            actions=lifecycle.get('allowed_actions',[])
+            data['next_action']=('Document: '+lifecycle['status']+'; next: '+', '.join(actions)) if actions else ('Document: '+lifecycle['status']+'; inspect persisted evidence; no automatic replay')
     return data
 
 
 def project(service,principal,session):
+    token=None
     try:
-        _live_session(service,principal,session);a,h=_act(service)
-        # Revalidate intake on status too; fail closed if evidence drifted.
+        _live_session(service,principal,session)
+        grant=_observation_grant(service.root) if observation_enabled() else None
+        if grant is not None: token=_OBSERVATION.set(grant)
+        a,h=_act(service)
         prepared=_prepare(service,principal,session)
-        return _projection(service,h,principal,prepared)
+        data=_projection(service,h,principal,prepared)
+        if grant is not None:
+            j=data.get('job') or {}; l=data.get('lifecycle_d') or {}; successor=l.get('successor') or {}
+            require(data['status']=='RAW_CAPTURED' and j.get('job_id')==grant['job_id'] and j.get('raw_sha256')==grant['raw_sha256'] and l.get('status')=='FROZEN' and l.get('frozen_sha256')==grant['frozen_sha256'] and successor.get('status')=='REVIEW_REQUIRED' and not l.get('allowed_actions') and data.get('source_write_allowed') is False,'I03_OBSERVATION_SCOPE_BLOCK')
+        return data
     except Exception:
         return {'enabled':True,'status':'BLOCK','allowed_actions':[],'job':None,'raw':None,'next_action':'D act, scope or source evidence invalid; no legacy fallback','professional_verified':False,'source_write_allowed':False}
+    finally:
+        if token is not None: _OBSERVATION.reset(token)
 
 
 def command(service,principal,session,*,action,stage_id,job_id='',expected_revision=None):
     try:
+        require(not observation_enabled(),'I03_OBSERVATION_MUTATION_DENIED')
         require(stage_id=='product-vision' and action in ('generate','cancel','recover'),'D_RUNTIME_ACTION_BLOCK')
         prepared=_prepare(service,principal,session)
         a,h,ctx,router,policy,ledger,req,slots=prepared

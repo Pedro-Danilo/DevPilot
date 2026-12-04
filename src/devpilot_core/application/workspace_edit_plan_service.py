@@ -359,6 +359,35 @@ class WorkspaceEditPlanApplicationService:
         elapsed_ms=round((time.perf_counter()-started)*1000,2)
         return CommandResult(command, True, ExitCode.PASS, "Immutable governed artifact plan/diff is ready; no source write occurred.", data={"summary":{"plan_id":plan_id,"plan_hash":plan_hash,"artifact_id":artifact_id,"relative_path":relative_path,"operation":operation,"document_sha_before":current_sha,"proposed_sha256":proposed_sha,"risk_level":risk["level"],"elapsed_ms":elapsed_ms,"source_write_enabled":False,"mutations_performed":False},"plan":plan,"safety":_safety()}, findings=[*validation_findings,Finding("GSDLC04D_ARTIFACT_PLAN_PASS","Immutable artifact change plan and complete diff generated.",Severity.INFO,path=relative_path,metadata={"operation":operation,"plan_id":plan_id})])
 
+    def _restore_exact_artifact_plan(self, plan: dict[str, Any], *, expected_fingerprint: str) -> None:
+        """Rehydrate only a server-persisted, pinned artifact plan. No new TTL.
+
+        The authenticated lifecycle facade verifies the review/workspace/candidate
+        binding before calling this private method. This is a cache, not a store.
+        """
+        from copy import deepcopy
+        if not isinstance(plan, dict) or _canonical_hash(plan) != expected_fingerprint:
+            raise ValueError('I03_PLAN_FINGERPRINT_DRIFT')
+        core = {k: v for k, v in plan.items() if k not in ('plan_id','plan_hash','created_at','expires_at')}
+        h = _canonical_hash(core)
+        created = _parse_utc(plan.get('created_at'))
+        expires = _parse_utc(plan.get('expires_at'))
+        now = datetime.now(timezone.utc)
+        if (plan.get('schema_id') != 'devpilot.gsdlc04d.artifact_apply_plan.v1'
+                or plan.get('plan_hash') != h or plan.get('plan_id') != 'eplan_'+h[:32]
+                or plan.get('expires_after_seconds') != PLAN_TTL_SECONDS
+                or created is None or expires is None or not created <= now < expires
+                or expires-created != timedelta(seconds=PLAN_TTL_SECONDS)):
+            raise ValueError('I03_PLAN_EXPIRED_OR_INVALID')
+        context = self.documents.context_resolver.resolve()
+        if not context.valid or context.active_workspace_id != plan.get('workspace_id'):
+            raise ValueError('I03_PLAN_WORKSPACE_DRIFT')
+        current = self._plans.get(plan['plan_id'])
+        if current is not None and _canonical_hash(current) != expected_fingerprint:
+            raise ValueError('I03_PLAN_CACHE_CONFLICT')
+        self._plans[plan['plan_id']] = deepcopy(plan)
+        while len(self._plans)>MAX_PLANS: self._plans.pop(next(iter(self._plans)))
+
     def get_plan(self, *, plan_id: str) -> CommandResult:
         plan, findings = self._resolve_plan(plan_id)
         if plan is None:

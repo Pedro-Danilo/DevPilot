@@ -1851,3 +1851,7 @@ button, .primary-nav__links a { min-height: var(--dp-control-min-target); }
 
 /* Preserve the RAW text; do not truncate or alter its display content. */
 .authoring-d-raw { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%; }
+
+/* I03: long D review screens must not be covered by sticky navigation. */
+.app-shell:has([data-d-vertical="true"]) .primary-nav.primary-nav--grouped { position: static; }
+[data-authoring-d="true"] { overflow-wrap: anywhere; min-width: 0; }

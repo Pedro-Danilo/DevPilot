@@ -70,7 +70,7 @@ def act_for(root,*,i01_sha,expires_at):
 def act(root):
     require(enabled() and rt.enabled() and root.name=='s','I02_ACT_REQUIRED')
     raw=rt._read(root.parent/'c/I02_RUNTIME_ACT.json',65536); a=strict_json(raw)
-    require(sha(raw)==os.environ.get(FLAG) and type(a['expires_at']) is int and int(time.time())<a['expires_at']<=int(time.time())+86400,'I02_ACT_EXPIRED_OR_DRIFT')
+    require(sha(raw)==os.environ.get(FLAG) and rt._act_time_valid(a['expires_at'],sha(raw),'i02_sha256'),'I02_ACT_EXPIRED_OR_DRIFT')
     expected=act_for(root,i01_sha=os.environ[rt.FLAG],expires_at=a['expires_at'])
     require(a==expected,'I02_ACT_SOURCE_OR_SCOPE_DRIFT')
     old=rt._read(root.parent/'c/I01_RUNTIME_ACT.json',65536); require(sha(old)==a['i01_sha256'],'I02_I01_ACT_DRIFT')
@@ -146,8 +146,62 @@ def _binding(service,principal,session,row,job_id,revision):
     return e
 
 
+def _review_plan(service,row,e):
+    """Use the canonical persisted review, never a browser-supplied plan."""
+    rid=row.get('review_id');require(isinstance(rid,str),'I03_REVIEW_ID_REQUIRED')
+    path=service.artifact_reviews._record_path(rid);require(path is not None,'I03_REVIEW_PATH')
+    record=strict_json(rt._read(path,8_000_000));plan=record.get('plan')
+    require(record.get('review_id')==rid and record.get('workspace_id')==rt.WORKSPACE
+            and record.get('relative_path')==DEST and record.get('content_sha256')==fixture_sha()
+            and isinstance(plan,dict) and plan.get('plan_id')==row.get('plan_id')
+            and plan.get('plan_hash')==row.get('plan_hash') and plan.get('workspace_id')==rt.WORKSPACE
+            and plan.get('proposed_content')==fixture_text() and plan.get('document',{}).get('relative_path')==DEST
+            and plan['document'].get('proposed_sha256')==fixture_sha()
+            and plan['document'].get('document_sha_before')==ZERO
+            and digest(plan)==e.get('review_plan_fingerprint'),'I03_REVIEW_PLAN_DRIFT')
+    return record,plan
+
+
+def _effect_observation(service,row,review,plan):
+    """Read-only projection; physical bytes alone are not a receipt."""
+    from .workspace_edit_execution_service import _id
+    p=_target(service.root); current=sha(p.read_bytes()) if p.is_file() else ZERO
+    approval=row.get('approval_id');eid=_id('uedit',f"{row['plan_id']}|{row['plan_hash']}|{approval}") if approval else None
+    execution=service.workspace_edit_execution.get_execution(execution_id=eid) if eid else None
+    if execution is not None and not execution.ok:
+        summary=(execution.data or {}).get('summary') or {}
+        if summary.get('status')=='APPLY_RESULT_UNCERTAIN':
+            return 'BLOCK_APPLY_RESULT_UNCERTAIN', {'execution_id':eid,'observation':summary.get('observation'),'retry_allowed':False}
+    # Also deny a new approval/plan for the same target when any prior intent is unresolved.
+    writer=service.workspace_edit_execution; root=p.parents[2]
+    control=writer._control_root(root)
+    if control is None or writer._unresolved_intent(control,root,DEST):
+        return 'BLOCK_APPLY_RESULT_UNCERTAIN', {'execution_id':eid,'observation':'TARGET_INTENT_UNRESOLVED','retry_allowed':False}
+    if row['status']=='APPROVAL_REQUIRED':
+        if current==ZERO and (execution is None or not execution.ok):return None,None
+        # A completed write with an unadvanced wizard must be reconciled explicitly.
+        return 'BLOCK_APPLY_RECONCILIATION_REQUIRED', {'execution_id':eid,'observation':'RECEIPT_OR_TARGET_ALREADY_PRESENT','retry_allowed':False}
+    if row['status'] not in ('APPLIED','FROZEN'):return None,None
+    exe=(execution.data or {}).get('execution',{}) if execution is not None and execution.ok else {}
+    if (current!=fixture_sha() or eid!=row.get('execution_id') or exe.get('execution_id')!=eid
+            or exe.get('status')!='applied' or exe.get('plan_id')!=row['plan_id'] or exe.get('plan_hash')!=row['plan_hash']
+            or exe.get('approval_id')!=approval or exe.get('workspace_id')!=rt.WORKSPACE
+            or exe.get('relative_path')!=DEST or exe.get('actor')!='local-owner'
+            or exe.get('pre_sha256')!=ZERO or exe.get('post_sha256')!=current or exe.get('proposed_sha256')!=current
+            or exe.get('post_validation',{}).get('status')!='PASS'):
+        return 'BLOCK_EFFECT_DRIFT', {'execution_id':eid,'observation':'RECEIPT_OR_PHYSICAL_HASH_DRIFT','retry_allowed':False}
+    if row['status']=='FROZEN':
+        f=review.get('freeze_record') or {}
+        if (review.get('status')!='FROZEN' or review.get('approval_valid') is not True or review.get('execution_id')!=eid
+                or f.get('execution_id')!=eid or f.get('approval_id')!=approval or f.get('plan_hash')!=row['plan_hash']
+                or f.get('approved_sha256')!=current or row.get('approved_sha256')!=current):
+            return 'BLOCK_FROZEN_RECEIPT_DRIFT', {'execution_id':eid,'observation':'FREEZE_BINDING_DRIFT','retry_allowed':False}
+    return None,None
+
+
 def guard_writer(root,plan,approval_id,actor):
     """Additional staging material scope at the UNIQUE writer boundary."""
+    require(not rt.observation_enabled(),'I03_OBSERVATION_MUTATION_DENIED')
     if not rt.enabled() and not enabled():return
     a,h=act(root); require(actor==a['actor'] and plan['workspace_id']==a['workspace_id'],'I02_EFFECT_SCOPE')
     # Canonical wizard state, not a new registry.
@@ -159,6 +213,7 @@ def guard_writer(root,plan,approval_id,actor):
 
 
 def guard_freeze(root,review_id,execution_id,actor):
+    require(not rt.observation_enabled(),'I03_OBSERVATION_MUTATION_DENIED')
     if not rt.enabled() and not enabled():return
     act(root)
     from .pre_code_wizard_service import STORE_ROOT
@@ -172,6 +227,13 @@ def projection(service,principal,data):
     if status=='MISSING':d['allowed_actions']=['review_fixture'];return d
     e=_evidence(row);require(e['act_sha256']==h and e['job_id']==data['job']['job_id'] and e['parent_raw_sha256']==data['job']['raw_sha256'],'I02_STATE_DRIFT')
     d.update(candidate_sha256=row['content_sha256'],candidate_text=fixture_text(),parent_candidate_id=e['parent_candidate_id'],child_candidate_id=e['child_envelope']['candidate_id'],q1_status=e['quality']['q1']['status'],q2_status=e['quality']['q2']['status'],q2_d_status=e['quality']['q2']['d_status'],post_owner_status=e['post_owner']['status'],successor=e.get('successor'))
+    try:
+        review,exact=_review_plan(service,row,e)
+        blocked,observation=_effect_observation(service,row,review,exact)
+        if blocked:d.update(status=blocked,recovery=observation);return d
+        if status=='APPROVAL_REQUIRED':service.workspace_edit_planning._restore_exact_artifact_plan(exact,expected_fingerprint=e['review_plan_fingerprint'])
+    except (ValueError,KeyError,TypeError,OSError,AttributeError):
+        d['status']='BLOCK_REVIEW_PLAN_UNVERIFIED';return d
     if status=='APPROVAL_REQUIRED':
         plan=service.workspace_edit_planning.recheck(plan_id=row['plan_id'],plan_hash=row['plan_hash'])
         if not plan.ok:d['status']='BLOCK_PLAN_STALE_OR_EXPIRED';return d
@@ -192,6 +254,7 @@ def projection(service,principal,data):
 def command(service,principal,session,*,action,job_id,revision,expected_sha256,plan_hash=None,approval_id=None,execution_id=None):
     from .pre_code_wizard_service import STORE_ROOT
     try:
+        require(not rt.observation_enabled(),'I03_OBSERVATION_MUTATION_DENIED')
         rt._live_session(service,principal,session);a,h=act(service.root)
         require(type(revision) is int and expected_sha256==a['revision_sha256'],'I02_EXPECTED_REVISION')
         wizard=service.pre_code_wizard; lock=service.root/STORE_ROOT/rt.WORKSPACE/'.i02-action.lock';lock.parent.mkdir(parents=True,exist_ok=True)
@@ -205,9 +268,18 @@ def command(service,principal,session,*,action,job_id,revision,expected_sha256,p
                 result=wizard.save_draft(**args,workspace_scopes=list(principal.workspace_scopes),mode='MANUAL',content=fixture_text());require(result.ok,'I02_CANONICAL_DRAFT_BLOCK')
                 wizard,state,row=_row(service);row['derivation']={'ie_i02':e,'ie_i02_sha256':digest(e)};wizard._write_state(rt.WORKSPACE,state)
                 result=wizard.start_review(**args);require(result.ok,'I02_CANONICAL_REVIEW_BLOCK')
+                # Pin full plan including original TTL, in the existing derivation record.
+                wizard,state,row=_row(service);e=_evidence(row);plan=result.data['review']['plan'] if 'review' in result.data else None
+                require(isinstance(plan,dict) and plan['plan_id']==row['plan_id'],'I03_PLAN_BINDING_REQUIRED')
+                e['review_plan_fingerprint']=digest(plan);row['derivation']['ie_i02_sha256']=digest(e);wizard._write_state(rt.WORKSPACE,state)
             else:
                 e=_binding(service,principal,session,row,job_id,revision)
                 require((plan_hash or None,approval_id or None,execution_id or None)==(row['plan_hash'],row['approval_id'],row['execution_id']),'I02_UI_BINDING_STALE')
+                review,exact=_review_plan(service,row,e)
+                blocked,_=_effect_observation(service,row,review,exact)
+                require(blocked is None,'I02_EFFECT_RECOVERY_REQUIRED')
+                if row['status']=='APPROVAL_REQUIRED' or (row['status']=='APPLIED' and action=='apply_plan'):
+                    service.workspace_edit_planning._restore_exact_artifact_plan(exact,expected_fingerprint=e['review_plan_fingerprint'])
                 if action=='request_approval':
                     require(row['status']=='APPROVAL_REQUIRED' and not row['approval_id'] and not p.exists(),'I02_APPROVAL_STATE')
                     result=wizard.request_approval(**args,reason='Owner requests exact D synthetic fixture plan; no professional approval')

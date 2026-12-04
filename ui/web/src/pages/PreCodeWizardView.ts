@@ -68,9 +68,11 @@ export function renderPreCodeWizardView(tokenProvider: () => string | null, sess
 
   function render(preCode: PreCodeWizardProjection, message?: string): void {
     body.replaceChildren();
+    delete host.dataset.dVertical;
     const d=preCode.authoring_d;
     if(d?.enabled){
       const panel=document.createElement('section');panel.className='panel';panel.dataset.authoringD='true';
+      host.dataset.dVertical='true';
       const heading=document.createElement('h3');heading.textContent='Product Vision — motor común de autoría D/mock';
       const status=document.createElement('p');status.dataset.authoringDStatus=d.status;status.textContent=`Estado: ${d.status}. Resultado técnico, no calidad profesional ni aprobación.`;
       const next=document.createElement('p');next.textContent=d.next_action;panel.append(heading,status,next);
@@ -99,9 +101,11 @@ export function renderPreCodeWizardView(tokenProvider: () => string | null, sess
       const lifecycle=d.lifecycle_d;
       if(lifecycle && d.job){
         const l=document.createElement('section');l.dataset.authoringDLifecycle='true';
-        const title=document.createElement('h4');title.textContent='I02 — ciclo de vida sintético D (no calidad profesional)';
+        const title=document.createElement('h4');title.textContent='Ciclo de vida sintético D (no calidad profesional)';
         const status=document.createElement('p');status.textContent=`Estado documental: ${lifecycle.status} · Q1 ${lifecycle.q1_status??'pendiente'} · Q2 ${lifecycle.q2_status??'pendiente'} · D ${lifecycle.q2_d_status??'pendiente'}`;l.append(title,status);
         const detail=document.createElement('p');detail.className='authoring-d-raw';detail.textContent=`Revisión ${lifecycle.review_id??'-'} · candidato ${lifecycle.candidate_sha256??lifecycle.fixture_sha256} · plan ${lifecycle.plan_hash??'-'} · aprobación ${lifecycle.approval_id??'-'} (${lifecycle.approval_status??'-'}) · ejecución ${lifecycle.execution_id??'-'} · FROZEN ${lifecycle.frozen_sha256??'-'}`;l.append(detail);
+        if(lifecycle.recovery){const recovery=document.createElement('p');recovery.className='notice notice--block';recovery.textContent=`Recuperación: ${lifecycle.recovery.observation} · ${lifecycle.recovery.execution_id??'sin ejecución confirmada'}. No repetir ni congelar; conservar recibos.`;l.append(recovery);}
+        if(lifecycle.status==='FROZEN'){const note=document.createElement('p');note.textContent='FROZEN es el estado autoritativo del servidor; el frontmatter conserva los bytes aprobados. El estado global del proyecto no equivale al de este documento.';l.append(note);}
         if(lifecycle.plan_expires_at || lifecycle.approval_expires_at){const ttl=document.createElement('p');ttl.textContent=`Vigencia UTC plan: ${lifecycle.plan_expires_at??'-'} · aprobación: ${lifecycle.approval_expires_at??'-'}`;l.append(ttl);}
         const text=lifecycle.fixture_text??lifecycle.candidate_text;
         if(text){const pre=document.createElement('pre');pre.className='authoring-d-raw';pre.textContent=text;l.append(pre);}
