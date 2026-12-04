@@ -68,6 +68,26 @@ export function renderPreCodeWizardView(tokenProvider: () => string | null, sess
 
   function render(preCode: PreCodeWizardProjection, message?: string): void {
     body.replaceChildren();
+    const d=preCode.authoring_d;
+    if(d?.enabled){
+      const panel=document.createElement('section');panel.className='panel';panel.dataset.authoringD='true';
+      const heading=document.createElement('h3');heading.textContent='Product Vision — motor común de autoría D/mock';
+      const status=document.createElement('p');status.dataset.authoringDStatus=d.status;status.textContent=`Estado: ${d.status}. Resultado técnico, no calidad profesional ni aprobación.`;
+      const next=document.createElement('p');next.textContent=d.next_action;panel.append(heading,status,next);
+      if(d.job){const id=document.createElement('p');id.textContent=`Job ${d.job.job_id} · revisión ${d.job.revision} · correlación ${d.job.correlation_id} · RAW SHA-256 ${d.job.raw_sha256??'pendiente'}`;panel.append(id);}
+      if(d.raw!==null){const raw=document.createElement('pre');raw.dataset.authoringDRaw='true';raw.textContent=d.raw;panel.append(raw);}
+      const feedback=document.createElement('p');feedback.setAttribute('role','status');
+      const run=async(action:'generate'|'cancel'|'recover')=>{
+        if(!await ensureLiveHumanSession(feedback))return;
+        for(const b of panel.querySelectorAll('button'))b.disabled=true;
+        try{const result=await client().preCodeDraft('product-vision',{mode:'IE_D',content:'',d_action:action,...(action!=='generate'&&d.job?{d_job_id:d.job.job_id,d_expected_revision:d.job.revision}:{})});if(!result.ok)throw new Error(result.message);await load();}
+        catch(error){await renderGovernedError(feedback,error);refresh.disabled=false;}
+      };
+      if(d.allowed_actions.includes('generate'))panel.append(button('Generar Product Vision — motor común D',()=>run('generate')));
+      if(d.allowed_actions.includes('cancel')&&d.job)panel.append(button('Solicitar cancelación',()=>run('cancel')));
+      if(d.allowed_actions.includes('recover')&&d.job)panel.append(button('Recuperar estado sin repetir intento',()=>run('recover')));
+      const refresh=button('Consultar estado persistido',()=>load());panel.append(refresh,feedback);body.append(panel);return;
+    }
     const partial=(preCode as PreCodeWizardProjection & {segmented_progress?:{completed:number;total:number;model:string;status:string}}).segmented_progress;
     const summary=document.createElement('section'); summary.className='panel pre-code-wizard__summary'; summary.dataset.status=preCode.status;
     const currentStage=preCode.stages.find((row)=>row.stage_id===preCode.current_stage_id);

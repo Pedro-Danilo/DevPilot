@@ -52,7 +52,7 @@ class RoundD:
     # No storage/approval methods; private in-process evidence only.
 
 
-def begin_round(ctx,router,ledger,policy,request,slots,*,key,expires_at,author_ref,enabled=False):
+def begin_round(ctx,router,ledger,policy,request,slots,*,key,expires_at,author_ref,enabled=False,before_dispatch=None):
     require(enabled is True,'AUTHORING_D_FLAG_OFF')
     check_parity(ctx);require(type(ledger) is JointAuthoringBudget and type(request) is AuthoringRequestD and request.role=='AUTHOR' and request.plan_arm in ('A0','B0-H'),'D_SCOPE_REQUIRED')
     t,p,e=quality._context(ctx);plan=ctx.a0 if request.plan_arm=='A0' else ctx.b0
@@ -75,6 +75,8 @@ def begin_round(ctx,router,ledger,policy,request,slots,*,key,expires_at,author_r
     rid=ledger.reserve_pipeline_d(key=key,principal_ref=request.principal_ref,root_attempt=attempt_plan(request,binding),deferred_slots=slots,expires_at=expires_at)
     permit=ledger.permit(rid,request.attempt_id,principal_ref=request.principal_ref,allowed_roles={'AUTHOR'})
     try:
+        if before_dispatch is not None:
+            before_dispatch(ledger.snapshot(rid))
         c,receipt=quality.generate_candidate(ctx,router,request,binding,ledger,permit,policy,author_ref=author_ref,enabled=True)
     except Exception:
         ledger.cancel(rid);raise

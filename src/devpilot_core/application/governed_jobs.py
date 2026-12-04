@@ -1,8 +1,13 @@
 from __future__ import annotations
 
+import base64
+import time
+from contextlib import contextmanager
 import hashlib
 import json
 import os
+import re
+import stat
 import secrets
 import tempfile
 import uuid
@@ -73,6 +78,56 @@ class GovernedJobHandle:
     idempotent_replay: bool = False
 
 
+@contextmanager
+def governed_file_lock(path: Path, *, timeout_seconds: float = 3.0):
+    """Kernel-released lock; never delete a live lock by wall-clock age.
+
+    NTFS/local POSIX only. Trusted local writers must use this authority.
+    The persistent lock inode is not a lease and must never be unlinked.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    for part in (path, *path.parents):
+        try: st = part.lstat()
+        except FileNotFoundError: continue
+        if stat.S_ISLNK(st.st_mode) or getattr(st, 'st_file_attributes', 0) & 0x400:
+            raise GovernedJobPolicyBlock('Unsafe governed job lock path.')
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+    acquired = False
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise GovernedJobPolicyBlock('Unsafe governed job lock file.')
+        deadline = time.monotonic() + max(0.1, timeout_seconds)
+        while True:
+            try:
+                if os.name == 'nt':
+                    import msvcrt
+                    os.lseek(fd, 0, os.SEEK_SET)
+                    msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                acquired = True
+                break
+            except OSError as exc:
+                if time.monotonic() >= deadline:
+                    raise GovernedJobConflict('Governed job writer is busy.') from None
+                time.sleep(0.025)
+        yield
+    finally:
+        try:
+            if acquired:
+                if os.name == 'nt':
+                    os.lseek(fd, 0, os.SEEK_SET)
+                    msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+                else:
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+
+
+COORDINATED_D = 'AUTHORING_D_V1'
+
+
 class GovernedJobStore:
     """Atomic local JSON store for UOC-007 job state.
 
@@ -104,24 +159,79 @@ class GovernedJobStore:
                 handle.flush()
                 os.fsync(handle.fileno())
             os.replace(tmp, path)
+            if os.name != "nt":
+                dir_fd = os.open(path.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+                try: os.fsync(dir_fd)
+                finally: os.close(dir_fd)
         finally:
             if tmp.exists():
                 tmp.unlink(missing_ok=True)
 
+    def _job_path(self, job_id: str) -> Path:
+        # Same canonical identifier as the v2 schema and UOC-008 log store.
+        # Never allow caller-controlled path components, including Windows ADS.
+        if not isinstance(job_id, str) or not re.fullmatch(r'job_[a-f0-9]{32}', job_id):
+            raise KeyError('Invalid governed job id.')
+        path = self.jobs_root / f'{job_id}.json'
+        # Reject existing symlinks/junctions, including ancestors. This does
+        # not replace OS ACLs or protect against a concurrent filesystem writer.
+        for part in (path, *path.parents):
+            try:
+                st = part.lstat()
+            except FileNotFoundError:
+                continue
+            if stat.S_ISLNK(st.st_mode) or (getattr(st, 'st_file_attributes', 0) & 0x400):
+                raise GovernedJobPolicyBlock('Unsafe governed job path.')
+        return path
+
+    def writer(self):
+        return governed_file_lock(self.runtime_root / '.job-records-v2.lock')
+
     def save(self, record: dict[str, Any]) -> None:
-        job_id = str(record['job_id'])
-        self._atomic_write_json(self.jobs_root / f'{job_id}.json', record)
+        path = self._job_path(record['job_id'])
+        with self.writer():
+            if 'coordination' in record or (path.exists() and 'coordination' in self.load(record['job_id'])):
+                raise GovernedJobPolicyBlock('Coordinated authoring requires its fenced writer.')
+            self._atomic_write_json(path, record)
+
+    def _save_coordinated(self, record):
+        # Internal only: caller owns writer lock and has checked revision/fence.
+        if record['coordination']['contract'] != COORDINATED_D:
+            raise GovernedJobPolicyBlock('Invalid coordinated contract.')
+        self._atomic_write_json(self._job_path(record['job_id']), record)
+
+    def coordinated_public(self, record):
+        """Never expose private checkpoint bytes, request or worker credential."""
+        c = record['coordination']
+        checkpoint = c.get('checkpoint')
+        if checkpoint is not None:
+            if _canonical_hash(checkpoint) != c.get('checkpoint_sha256'):
+                raise GovernedJobConflict('Checkpoint integrity mismatch.')
+            try: raw = base64.b64decode(checkpoint['raw_b64'], validate=True) if checkpoint['raw_b64'] is not None else None
+            except (ValueError, TypeError): raise GovernedJobConflict('Checkpoint encoding mismatch.') from None
+            if (None if raw is None else hashlib.sha256(raw).hexdigest()) != checkpoint['raw_sha256']:
+                raise GovernedJobConflict('Checkpoint RAW integrity mismatch.')
+        return {'job_id':record['job_id'], 'workspace_id':record['workspace_id'], 'status':record['status'],
+                'revision':c['revision'], 'phase':c['phase'], 'correlation_id':record['correlation_id'],
+                'raw_sha256':None if checkpoint is None else checkpoint['raw_sha256'],
+                'capture_status':None if checkpoint is None else checkpoint['capture_status'],
+                'allowed_actions':['inspect','cancel'] if record['status'] in ('queued','running') else ['inspect'],
+                'retry_allowed':False, 'professional_verified':False, 'source_write_allowed':False}
+
 
     def load(self, job_id: str) -> dict[str, Any]:
-        path = self.jobs_root / f'{job_id}.json'
-        if not path.exists():
-            raise KeyError(f'Unknown governed job: {job_id}')
-        return json.loads(path.read_text(encoding='utf-8'))
+        path = self._job_path(job_id)
+        if not path.is_file():
+            raise KeyError('Unknown governed job.')
+        record = json.loads(path.read_text(encoding='utf-8'))
+        if not isinstance(record, dict) or record.get('job_id') != job_id:
+            raise GovernedJobConflict('Persisted governed job identity mismatch.')
+        return record
 
     def list(self) -> list[dict[str, Any]]:
         if not self.jobs_root.exists():
             return []
-        return [json.loads(path.read_text(encoding='utf-8')) for path in sorted(self.jobs_root.glob('job_*.json'))]
+        return [self.load(path.stem) for path in sorted(self.jobs_root.glob('job_*.json'))]
 
     def _idempotency_index(self) -> dict[str, str]:
         if not self.idempotency_path.exists():
@@ -130,7 +240,11 @@ class GovernedJobStore:
         return {str(k): str(v) for k, v in payload.get('keys', {}).items()}
 
     def lookup_idempotency(self, idempotency_key_hash: str) -> str | None:
-        return self._idempotency_index().get(idempotency_key_hash)
+        existing = self._idempotency_index().get(idempotency_key_hash)
+        if existing is not None: return existing
+        matches = [r['job_id'] for r in self.list() if r.get('idempotency_key_hash') == idempotency_key_hash]
+        if len(matches) > 1: raise GovernedJobConflict('Duplicate persisted idempotency identity.')
+        return matches[0] if matches else None
 
     def bind_idempotency(self, idempotency_key_hash: str, job_id: str) -> None:
         index = self._idempotency_index()
@@ -377,6 +491,8 @@ class GovernedJobFramework:
         return self._transition_record(self.store.load(job_id), target)
 
     def _transition_record(self, record: dict[str, Any], target: str, *, heartbeat: bool = False) -> dict[str, Any]:
+        if 'coordination' in record:
+            raise GovernedJobPolicyBlock('Coordinated authoring requires its fenced writer.')
         current = str(record['status'])
         if target not in ALLOWED_STATUSES:
             raise ValueError(f'Unknown governed job state: {target}')
@@ -392,3 +508,123 @@ class GovernedJobFramework:
             record['last_heartbeat_at'] = now
         self.store.save(record)
         return record
+
+    def plan_authoring_d(self, *, workspace_id, actor_id, act_sha256, request_sha256, idempotency_key, enabled=False):
+        """Internal D-only job; canonical job file is also the idempotency index.
+
+        No reservation or runtime authority from the caller's payload. The caller
+        must be the authenticated application boundary with a checked act.
+        The existing generic registry remains registry-only for cli.model.generate.
+        """
+        if enabled is not True or not all(isinstance(x,str) and 0<len(x)<=256 for x in (workspace_id,actor_id,idempotency_key)) or not all(isinstance(x,str) and re.fullmatch(r'[a-f0-9]{64}',x) for x in (act_sha256,request_sha256)):
+            raise GovernedJobPolicyBlock('D authorization required.')
+        contract=self.registry.require('cli.model.generate')
+        if not contract.planning_enabled or contract.risk_class=='forbidden': raise GovernedJobPolicyBlock('D planning denied.')
+        idem=_canonical_hash({'namespace':COORDINATED_D,'workspace':workspace_id,'actor':actor_id,'key':idempotency_key})
+        fingerprint=_canonical_hash({'workspace':workspace_id,'actor':actor_id,'act':act_sha256,'request':request_sha256})
+        with self.store.writer():
+            existing=self.store.lookup_idempotency(idem)
+            if existing:
+                record=self.store.load(existing)
+                if record.get('request_fingerprint')!=fingerprint or record.get('coordination',{}).get('contract')!=COORDINATED_D: raise GovernedJobConflict('D idempotency conflict.')
+                return self.store.coordinated_public(record)
+            # Bound single vertical: one in-flight/terminal-uncertain attempt per
+            # workspace+act. No fresh key can reset a held/uncertain reservation.
+            for old in self.store.list():
+                c=old.get('coordination',{})
+                if old.get('workspace_id')==workspace_id and c.get('act_sha256')==act_sha256:
+                    raise GovernedJobConflict('D act already consumed by another job.')
+            now=_utc_now(); jid='job_'+uuid.uuid4().hex
+            record={'schema_version':JOB_SCHEMA_VERSION,'schema_id':JOB_SCHEMA_ID,'job_id':jid,'capability_id':'cli.model.generate','workspace_id':workspace_id,'status':'queued','risk_class':'read-only','dry_run':True,'timeout_seconds':int(contract.budgets['timeout_seconds']),'retry_limit':0,'retry_count':0,'heartbeat_interval_seconds':int(contract.budgets['heartbeat_interval_seconds']),'heartbeat_sequence':0,'created_at':now,'updated_at':now,'last_heartbeat_at':None,'approval_binding_id':None,'supports_cancel':True,'supports_rollback':False,'cancel_token_hash':None,'idempotency_key_hash':idem,'correlation_id':'corr_'+uuid.uuid4().hex,'request_fingerprint':fingerprint,'parameter_keys':[],'artifact_refs':[],'evidence_refs':[],'runtime_adapter_id':'authoring.d.fenced.v1','errors':[],'result_summary':{},'coordination':{'contract':COORDINATED_D,'revision':0,'fence':0,'phase':'QUEUED','actor_sha256':_secret_hash(actor_id),'act_sha256':act_sha256,'request_sha256':request_sha256,'worker_sha256':None,'lease_until':None,'reservation':None,'checkpoint':None,'checkpoint_sha256':None}}
+            self.store._save_coordinated(record)
+            return self.store.coordinated_public(record)
+
+    def _d_record(self, job_id, *, expected_revision, worker=None, fence=None):
+        record=self.store.load(job_id); c=record.get('coordination',{})
+        if c.get('contract')!=COORDINATED_D or type(expected_revision) is not int or c.get('revision')!=expected_revision: raise GovernedJobConflict('D revision mismatch.')
+        if worker is not None and (c['worker_sha256']!=_secret_hash(worker) or type(fence) is not int or c['fence']!=fence or c['lease_until'] is None or time.time()>=c['lease_until']): raise GovernedJobConflict('D stale worker.')
+        return record,c
+
+    def _d_commit(self, record):
+        record['coordination']['revision']+=1; record['updated_at']=_utc_now()
+        self.store._save_coordinated(record)
+        return self.store.coordinated_public(record)
+
+    def claim_authoring_d(self, job_id, *, expected_revision, worker, lease_seconds=30):
+        if not isinstance(worker,str) or len(worker)<32 or type(lease_seconds) is not int or not 1<=lease_seconds<=900: raise GovernedJobPolicyBlock('D lease invalid.')
+        with self.store.writer():
+            r,c=self._d_record(job_id,expected_revision=expected_revision)
+            if r['status']!='queued' or c['phase']!='QUEUED': raise GovernedJobConflict('D claim denied.')
+            c.update(fence=c['fence']+1,worker_sha256=_secret_hash(worker),lease_until=time.time()+lease_seconds,phase='CLAIMED');r['status']='running';r['last_heartbeat_at']=_utc_now()
+            out=self._d_commit(r);return out,c['fence']
+
+    def heartbeat_authoring_d(self, job_id, *, expected_revision, worker, fence, lease_seconds=30):
+        if type(lease_seconds) is not int or not 1<=lease_seconds<=900: raise GovernedJobPolicyBlock('D lease invalid.')
+        with self.store.writer():
+            r,c=self._d_record(job_id,expected_revision=expected_revision,worker=worker,fence=fence)
+            if r['status'] not in ('running','cancel-requested'): raise GovernedJobConflict('D heartbeat denied.')
+            c['lease_until']=time.time()+lease_seconds;r['last_heartbeat_at']=_utc_now();r['heartbeat_sequence']+=1
+            return self._d_commit(r)
+
+    def intent_authoring_d(self, job_id, *, expected_revision, worker, fence, reservation):
+        """Persist reservation and attempt binding BEFORE the adapter can run."""
+        from devpilot_core.policy.authoring_budget import ROLES
+        with self.store.writer():
+            r,c=self._d_record(job_id,expected_revision=expected_revision,worker=worker,fence=fence)
+            if r['status']!='running' or c['phase']!='CLAIMED': raise GovernedJobConflict('D intent denied.')
+            if not isinstance(reservation,dict) or set(reservation)!={'reservation_id','policy_sha256','attempts','expires_at'} or not re.fullmatch(r'[a-f0-9]{32}',str(reservation['reservation_id'])) or not re.fullmatch(r'[a-f0-9]{64}',str(reservation['policy_sha256'])) or type(reservation['expires_at']) is not int or reservation['expires_at']<=time.time(): raise GovernedJobPolicyBlock('D reservation invalid.')
+            attempts=reservation['attempts']
+            if not isinstance(attempts,list) or len(attempts)!=3 or any(not isinstance(x,dict) or set(x)!={'attempt_id','role','request_sha256','route_sha256','token_cap','cap_usd'} or not re.fullmatch(r'[A-Za-z0-9_.-]{1,128}',str(x['attempt_id'])) or not all(re.fullmatch(r'[a-f0-9]{64}',str(x[k])) for k in ('request_sha256','route_sha256')) or type(x['token_cap']) is not int or not 0<x['token_cap']<=16000000 or x['cap_usd'] not in ('0','0.0') for x in attempts) or {x['role'] for x in attempts}!={'AUTHOR','EVALUATOR_PRIMARY','EVALUATOR_SECONDARY'} or len({x['attempt_id'] for x in attempts})!=3: raise GovernedJobPolicyBlock('D attempts invalid.')
+            if next(x for x in attempts if x['role']=='AUTHOR')['request_sha256']!=c['request_sha256']: raise GovernedJobPolicyBlock('D request mismatch.')
+            c['reservation']=reservation;c['phase']='ATTEMPT_INTENT';c['reservation_sha256']=_canonical_hash(reservation)
+            return self._d_commit(r)
+
+    def checkpoint_authoring_d(self, job_id, *, expected_revision, worker, fence, receipt, candidate_id=None, evidence=None):
+        """One atomic job record contains private RAW+receipt and state.
+
+        Only a trusted adapter result is passed here. No external callbacks or
+        client JSON; recovery never repeats an attempt after durable intent.
+        """
+        with self.store.writer():
+            r,c=self._d_record(job_id,expected_revision=expected_revision,worker=worker,fence=fence)
+            if r['status'] not in ('running','cancel-requested') or c['phase']!='ATTEMPT_INTENT' or _canonical_hash(c['reservation'])!=c['reservation_sha256']: raise GovernedJobConflict('D checkpoint denied.')
+            a=next(x for x in c['reservation']['attempts'] if x['role']=='AUTHOR'); raw=receipt.get('raw_bytes'); raw_hash=None if raw is None else hashlib.sha256(raw).hexdigest() if type(raw) is bytes else 'invalid'
+            if (raw is not None and (type(raw) is not bytes or len(raw)>16_000_000)) or receipt.get('request_sha256')!=a['request_sha256'] or receipt.get('route_sha256')!=a['route_sha256'] or receipt.get('attempt_id')!=a['attempt_id'] or receipt.get('reservation_id')!=c['reservation']['reservation_id'] or receipt.get('response_sha256')!=raw_hash or receipt.get('transport')!='NO_HTTP' or receipt.get('retry_allowed') is not False or receipt.get('usage_real')!='UNKNOWN' or receipt.get('role')!='AUTHOR': raise GovernedJobPolicyBlock('D receipt mismatch.')
+            capture=receipt.get('capture_status'); complete=receipt.get('status')=='MOCK_COMPLETED_NOT_QUALITY' and capture=='CAPTURED_COMPLETE' and raw is not None and receipt.get('finish_reason')=='MOCK_COMPLETE' and receipt.get('capture_trusted_adapter') is True
+            if not complete and (receipt.get('status')!='RESULT_UNCERTAIN' or capture!=('NO_BYTES_RECEIVED' if raw is None else 'CAPTURED_INCOMPLETE')): raise GovernedJobPolicyBlock('D capture mismatch.')
+            if complete and (not isinstance(candidate_id,str) or not re.fullmatch(r'[A-Za-z0-9_.:-]{1,128}',candidate_id)): raise GovernedJobPolicyBlock('D candidate identity missing.')
+            cp={k:receipt.get(k) for k in ('attempt_id','request_sha256','route_sha256','reservation_id','payload_sha256','finish_reason','capture_status','status','usage_real','transport')};cp.update(raw_b64=None if raw is None else base64.b64encode(raw).decode('ascii'),raw_sha256=raw_hash,candidate_id=candidate_id if complete else None)
+            if evidence is not None:
+                from devpilot_core.policy.authoring_budget import digest
+                from devpilot_core.generation.contracts import ArtifactCandidateEnvelope
+                try:
+                    b=evidence['route_binding'];settle=evidence['settlement'];rows=settle['attempts'];author=next(x for x in rows if x['role']=='AUTHOR')
+                    if digest(b)!=a['route_sha256'] or settle['reservation_id']!=c['reservation']['reservation_id'] or settle['policy_sha256']!=c['reservation']['policy_sha256'] or author['request_sha256']!=a['request_sha256'] or author['route_sha256']!=a['route_sha256']:raise ValueError()
+                    if complete:
+                        env=ArtifactCandidateEnvelope.from_dict(evidence['candidate_envelope'])
+                        if env.candidate_id!=candidate_id or env.payload.encode('utf8')!=raw or not env.content_integrity_ok() or env.canonical_input_sha256!=a['request_sha256'] or env.origin.model_id!=b['model_id'] or author['state']!='SETTLED' or author['complete_raw_sha256']!=raw_hash or author['settled_simulated_usd'] not in ('0','0.0'):raise ValueError()
+                    cp['evidence']=evidence
+                except (ValueError,TypeError,AttributeError,KeyError,StopIteration):raise GovernedJobPolicyBlock('D private evidence mismatch.') from None
+            c.update(checkpoint=cp,checkpoint_sha256=_canonical_hash(cp),phase='RAW_CAPTURED' if complete else 'RESULT_UNCERTAIN',lease_until=None,worker_sha256=None)
+            r['status']='pass-with-gaps' if complete and r['status']!='cancel-requested' else 'error'
+            r['result_summary']={'raw_sha256':raw_hash,'capture_status':capture,'professional_verified':False,'retry_allowed':False}
+            return self._d_commit(r)
+
+    def cancel_authoring_d(self, job_id, *, expected_revision, actor_id):
+        with self.store.writer():
+            r,c=self._d_record(job_id,expected_revision=expected_revision)
+            if c['actor_sha256']!=_secret_hash(actor_id) or r['status'] not in ('queued','running'): raise GovernedJobPolicyBlock('D cancel denied.')
+            if r['status']=='queued': r['status']='cancelled';c['phase']='CANCELLED_BEFORE_INTENT'
+            else: r['status']='cancel-requested'
+            return self._d_commit(r)
+
+    def recover_authoring_d(self, job_id, *, expected_revision):
+        with self.store.writer():
+            r,c=self._d_record(job_id,expected_revision=expected_revision)
+            if r['status'] not in ('running','cancel-requested') or c['lease_until'] is None or time.time()<c['lease_until']: raise GovernedJobConflict('D recovery denied.')
+            if c['phase']=='ATTEMPT_INTENT':r['status']='error';c['phase']='RESULT_UNCERTAIN'
+            elif r['status']=='cancel-requested':r['status']='cancelled';c['phase']='CANCELLED_BEFORE_INTENT'
+            elif c['phase']=='CLAIMED':r['status']='queued';c['phase']='QUEUED'
+            else:raise GovernedJobConflict('D recovery state invalid.')
+            c.update(worker_sha256=None,lease_until=None,fence=c['fence']+1)
+            return self._d_commit(r)

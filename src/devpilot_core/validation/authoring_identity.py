@@ -11,6 +11,7 @@ import hashlib
 import json
 from pathlib import Path, PurePosixPath
 import re
+import stat
 from typing import Any
 
 from devpilot_core.guided_sdlc.mip_lifecycle import MIPWorkflowRegistry
@@ -166,6 +167,51 @@ class AuthorizedSource:
     locator: str
     authority: str
 
+@dataclass(frozen=True)
+class StagingIntakeD:
+    """Internal, explicitly authorized synthetic intake binding (not a lifecycle state).
+
+    Construct only by the staging coordinator after real server bootstrap and
+    its independent act. No API parsing or grant from model/client fields.
+    The physical receipt hash and source hash are supplied by that coordinator;
+    a receipt's self-hash alone is not authority.
+    """
+    workspace_id: str
+    workspace_root: Path
+    workspace_parent: Path
+    runtime_registry_sha256: str
+    bootstrap_receipt_sha256: str
+    source_sha256: str
+    approval_id: str
+    plan_hash: str
+    actor_id: str
+    act_sha256: str
+
+    def validate(self, root: Path) -> None:
+        require(type(self.workspace_root) is type(root) and isinstance(self.workspace_parent, Path), 'INTAKE_D_SCOPE_BLOCK')
+        require(root.name == 's' and self.workspace_parent == root.parent / 'w'
+                and self.workspace_root.parent == self.workspace_parent
+                and self.workspace_root.name == self.workspace_id
+                and _ID.fullmatch(self.workspace_id) is not None
+                and all(isinstance(x,str) and _SHA.fullmatch(x) for x in
+                    (self.runtime_registry_sha256,self.bootstrap_receipt_sha256,self.source_sha256,self.plan_hash,self.act_sha256))
+                and bool(self.approval_id) and bool(self.actor_id), 'INTAKE_D_SCOPE_BLOCK')
+        for p in (root, self.workspace_parent, self.workspace_root):
+            _physical_d_path(p)
+
+
+def _physical_d_path(path: Path) -> None:
+    """No symlink, junction or other reparse point in any existing component."""
+    require(path.is_absolute(), 'INTAKE_D_SCOPE_BLOCK')
+    for p in (path, *path.parents):
+        try:
+            st = p.lstat()
+        except OSError:
+            raise IdentityBlock('INTAKE_D_SCOPE_BLOCK') from None
+        require(not stat.S_ISLNK(st.st_mode) and not (getattr(st,'st_file_attributes',0) & 0x400), 'INTAKE_D_SCOPE_BLOCK')
+    require(path.resolve(strict=True) == path, 'INTAKE_D_SCOPE_BLOCK')
+
+
 class AuthoringAuthorityReader:
     """Server-only D staging seam over registered workspace and canonical state.
 
@@ -174,11 +220,18 @@ class AuthoringAuthorityReader:
     are supplied by the material act, not the model/client. Only relative
     staging workspaces are admitted by this increment.
     """
-    def __init__(self, root: Path, *, authority_pins: dict[str, str], enabled: bool = False):
+    def __init__(self, root: Path, *, authority_pins: dict[str, str], enabled: bool = False,
+                 staging_intake: StagingIntakeD | None = None):
         require(enabled is True, "AUTHORING_FLAG_OFF")
         self.root = Path(root).resolve()
         self.pins = dict(authority_pins)
-        self.resolver = WorkspaceRegistryBindingResolver(self.root)
+        self.staging_intake = staging_intake
+        if staging_intake is not None:
+            require(type(staging_intake) is StagingIntakeD, 'INTAKE_D_SCOPE_BLOCK')
+            staging_intake.validate(self.root)
+        self.resolver = WorkspaceRegistryBindingResolver(self.root, registry_path=(
+            'outputs/runtime/active_workspace_registry.json' if staging_intake is not None
+            else '.devpilot/workspaces/workspace_registry.json'))
         self.repository = WorkspaceEngineeringStateRepository(self.root, resolver=self.resolver)
 
     def _scope(self, principal: AuthenticatedPrincipal, workspace_id: str):
@@ -191,7 +244,15 @@ class AuthoringAuthorityReader:
         require(decision.allowed and decision.workspace_id == workspace_id, "SOURCE_SCOPE_BLOCK")
         try:
             binding = self.resolver.resolve(workspace_id)
-            binding.root.relative_to(self.root)
+            if self.staging_intake is None:
+                binding.root.relative_to(self.root)
+            else:
+                permit = self.staging_intake
+                permit.validate(self.root)
+                require(binding.root == permit.workspace_root and workspace_id == permit.workspace_id
+                        and binding.project_id == permit.workspace_id and principal.actor_id == permit.actor_id
+                        and 'owner' in ServerRBACEnforcer(self.root).canonical_roles(principal)
+                        and workspace_id in principal.workspace_scopes, 'INTAKE_D_SCOPE_BLOCK')
             state = self.repository.load(workspace_id)
         except (ValueError, KeyError, OSError, RuntimeError):
             raise IdentityBlock("SOURCE_BINDING_BLOCK") from None
@@ -205,6 +266,13 @@ class AuthoringAuthorityReader:
         for rel in required:
             p = self.root / rel
             require(p.is_file() and sha(p.read_bytes()) == self.pins.get(rel), "AUTHORITY_REBIND_REQUIRED")
+        if self.staging_intake is not None:
+            p = self.root / 'outputs/runtime/active_workspace_registry.json'
+            _physical_d_path(p)
+            raw = p.read_bytes()
+            require(sha(raw) == self.staging_intake.runtime_registry_sha256
+                    and strict_json(raw).get('active_workspace_id') == self.staging_intake.workspace_id,
+                    'AUTHORITY_REBIND_REQUIRED')
         # Interpret the existing registry/graph, not a competing registry.
         reg = load_documentation_source_registry(self.root)
         graph = DocumentationAuthorityGraph(self.root)
@@ -248,6 +316,8 @@ class AuthoringAuthorityReader:
         reg, graph = self._check_pins()
         binding, state = self._scope(principal, workspace_id)
         require(state.revalidation.get("status") in {"NOT_REQUIRED", "RESOLVED"}, "SOURCE_AUTHORITY_BLOCK")
+        if self.staging_intake is not None:
+            return self._intake_snapshot(principal, binding, state, requests, max_total_bytes)
         out = []
         contents = {}
         total_bytes = 0
@@ -313,6 +383,68 @@ class AuthoringAuthorityReader:
         ordered = sorted((asdict(x) for x in out), key=lambda x: x["source_id"])
         return ({"sources": ordered, "source_set_sha256": digest(ordered), "digest_version": "JSON-SORTED-UTF8-v1",
                 "write_allowed": False, "egress_allowed": False, "authority_scope": "D_STAGING_ONLY"}, contents)
+
+    def _intake_snapshot(self, principal, binding, state, requests, max_total_bytes):
+        """Only the exact bootstrap README under the explicit synthetic D act.
+
+        Does not declare FROZEN, set engineering state, grant egress or create
+        source authority for a real project. Caller must have bound the actual
+        server bootstrap receipt to the independent staging act.
+        """
+        permit = self.staging_intake
+        require(permit is not None and len(requests) == 1, 'INTAKE_D_SCOPE_BLOCK')
+        req = requests[0]
+        require(req.source_id == 'project-intake' and req.state_sequence == state.sequence
+                and type(req.state_sequence) is int and req.expected_sha256 == permit.source_sha256
+                and state.current_step == 'idea-intake' and not state.artifacts,
+                'INTAKE_D_BINDING_STALE')
+        receipt_path = binding.root / '.devpilot/bootstrap-execution.json'
+        source_path = binding.root / 'README.md'
+        _physical_d_path(receipt_path); _physical_d_path(source_path)
+        require(PathGuard(binding.root).evaluate(source_path, action='read').effect == PolicyEffect.ALLOW,
+                'INTAKE_D_SCOPE_BLOCK')
+        try:
+            with receipt_path.open('rb') as f: receipt_raw = f.read(4_000_001)
+            require(len(receipt_raw) <= 4_000_000 and sha(receipt_raw) == permit.bootstrap_receipt_sha256,
+                    'INTAKE_D_RECEIPT_BLOCK')
+            receipt = strict_json(receipt_raw)
+            from devpilot_core.workspace.project_entry_contracts import stable_sha256
+            receipt_hash = receipt.pop('execution_hash', None)
+            require(receipt_hash == stable_sha256(receipt) and receipt.get('status') == 'PASS'
+                    and receipt.get('project_id') == binding.project_id
+                    and Path(str(receipt.get('target_root',''))) == binding.root
+                    and receipt.get('approval_id') == permit.approval_id
+                    and receipt.get('plan_hash') == permit.plan_hash
+                    and receipt.get('actor_id') == principal.actor_id
+                    and receipt.get('role_at_decision') == 'owner'
+                    and receipt.get('entry_mode') == 'CREATE_NEW'
+                    and receipt.get('network_used') is False and receipt.get('external_api_used') is False,
+                    'INTAKE_D_RECEIPT_BLOCK')
+            rows = [r for r in receipt.get('target_inventory', []) if r.get('path') == 'README.md']
+            require(len(rows) == 1 and rows[0].get('sha256') == permit.source_sha256,
+                    'INTAKE_D_RECEIPT_BLOCK')
+            require(max_total_bytes is None or (type(max_total_bytes) is int and max_total_bytes > 0), 'CONTEXT_BUDGET_INVALID')
+            cap = min(4_000_000, max_total_bytes or 4_000_000)
+            with source_path.open('rb') as f: raw = f.read(cap+1)
+            require(len(raw) <= cap and len(raw) == rows[0].get('bytes')
+                    and sha(raw) == permit.source_sha256, 'INTAKE_D_SOURCE_BLOCK')
+            require(SecretGuard(self.root).scan_text(raw.decode('utf-8'),subject='README.md').effect == PolicyEffect.ALLOW,
+                    'SOURCE_CONTENT_BLOCK')
+        except (OSError, UnicodeError, TypeError, AttributeError) as exc:
+            raise IdentityBlock('INTAKE_D_SOURCE_BLOCK') from None
+        require(self.repository.load(binding.workspace_id) == state, 'SOURCE_BINDING_STALE')
+        self._check_pins()
+        # Re-read bounded exact receipt after the source, not a self-asserted label.
+        with receipt_path.open('rb') as f: require(sha(f.read(4_000_001)) == permit.bootstrap_receipt_sha256, 'INTAKE_D_RECEIPT_BLOCK')
+        from dataclasses import asdict
+        row = asdict(AuthorizedSource(binding.workspace_id, req.source_id, permit.source_sha256,
+            f'engineering-state:{state.sequence}', 'README.md', 'PRODUCT_D_APPROVED_INTAKE'))
+        row['intake_act_sha256'] = permit.act_sha256
+        row['bootstrap_receipt_sha256'] = permit.bootstrap_receipt_sha256
+        ordered=[row]
+        return ({'sources':ordered,'source_set_sha256':digest(ordered),'digest_version':'JSON-SORTED-UTF8-v1',
+                 'write_allowed':False,'egress_allowed':False,'authority_scope':'D_STAGING_ONLY'}, {req.source_id:raw})
+
 
 @dataclass(frozen=True)
 class AuthoringIntent:

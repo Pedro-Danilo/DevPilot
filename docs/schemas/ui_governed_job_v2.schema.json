@@ -46,7 +46,27 @@
     "evidence_refs": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
     "runtime_adapter_id": {"type": ["string", "null"]},
     "errors": {"type": "array", "items": {"type": "string"}},
-    "result_summary": {"type": "object"}
+    "result_summary": {"type": "object"},
+    "coordination": {
+      "type": "object",
+      "required": ["contract", "revision", "fence", "phase", "actor_sha256", "act_sha256", "request_sha256", "worker_sha256", "lease_until", "reservation", "checkpoint", "checkpoint_sha256"],
+      "properties": {
+        "contract": {"const": "AUTHORING_D_V1"},
+        "revision": {"type":"integer", "minimum":0},
+        "fence": {"type":"integer", "minimum":0},
+        "phase": {"enum":["QUEUED","CLAIMED","ATTEMPT_INTENT","RAW_CAPTURED","RESULT_UNCERTAIN","CANCELLED_BEFORE_INTENT"]},
+        "actor_sha256": {"type":"string","pattern":"^[0-9a-f]{64}$"},
+        "act_sha256": {"type":"string","pattern":"^[0-9a-f]{64}$"},
+        "request_sha256": {"type":"string","pattern":"^[0-9a-f]{64}$"},
+        "worker_sha256": {"type":["string","null"],"pattern":"^[0-9a-f]{64}$"},
+        "lease_until": {"type":["number","null"]},
+        "reservation": {"type":["object","null"]},
+        "reservation_sha256": {"type":"string","pattern":"^[0-9a-f]{64}$"},
+        "checkpoint": {"type":["object","null"]},
+        "checkpoint_sha256": {"type":["string","null"],"pattern":"^[0-9a-f]{64}$"}
+      },
+      "additionalProperties":false
+    }
   },
   "additionalProperties": false,
   "x-devpilot-schema-id": "SCHEMA-DEVPL-UI-GOVERNED-JOB-V2",

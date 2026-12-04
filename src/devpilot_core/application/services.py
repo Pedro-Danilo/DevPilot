@@ -924,6 +924,14 @@ class ApplicationService:
     def guided_pre_code_reconcile_structure(self, *, effective_roles: list[str], workspace_scopes: list[str]) -> CommandResult:
         return self.pre_code_wizard.reconcile_structure(effective_roles=effective_roles, workspace_scopes=workspace_scopes)
 
+    def guided_authoring_d_projection_authenticated(self, *, principal, session):
+        from devpilot_core.application.authoring_runtime_d import project
+        return project(self, principal, session)
+
+    def guided_authoring_d_command_authenticated(self, *, principal, session, action, stage_id, job_id='', expected_revision=None):
+        from devpilot_core.application.authoring_runtime_d import command
+        return command(self, principal, session, action=action, stage_id=stage_id, job_id=job_id, expected_revision=expected_revision)
+
     def guided_pre_code_save_draft(self, *, stage_id: str, content: str, mode: str, actor: str, actor_role: str, session_principal: str, effective_roles: list[str], workspace_scopes: list[str], semantic_model: dict[str, Any] | None = None, model: str = "", regenerate: bool = False) -> CommandResult:
         return self.pre_code_wizard.save_draft(stage_id=stage_id, content=content, mode=mode, actor=actor, actor_role=actor_role, session_principal=session_principal, effective_roles=effective_roles, workspace_scopes=workspace_scopes, semantic_model=semantic_model,model=model,regenerate=regenerate)
 

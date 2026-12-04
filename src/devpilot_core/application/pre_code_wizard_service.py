@@ -160,9 +160,9 @@ class PreCodeWizardApplicationService:
         self._lock = threading.RLock()
 
     @staticmethod
-    def begin_authoring_round_d(ctx,router,ledger,policy,request,slots,*,key,expires_at,author_ref,enabled=False):
+    def begin_authoring_round_d(ctx,router,ledger,policy,request,slots,*,key,expires_at,author_ref,enabled=False,before_dispatch=None):
         from .authoring_engine_d import begin_round
-        return begin_round(ctx,router,ledger,policy,request,slots,key=key,expires_at=expires_at,author_ref=author_ref,enabled=enabled)
+        return begin_round(ctx,router,ledger,policy,request,slots,key=key,expires_at=expires_at,author_ref=author_ref,enabled=enabled,before_dispatch=before_dispatch)
 
     @staticmethod
     def evaluate_authoring_round_d(ctx,round_,router,ledger,policy,*,intent,coverage,reviewers,enabled=False):

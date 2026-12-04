@@ -211,7 +211,10 @@ def build_authoring_context(root: Path, *, authority, principal, key, binding, b
             'CONTEXT_INSUFFICIENT: BUDGET_OR_SOURCE_SET')
     full=[]
     for sid in sorted(raw):
-        require(sources[sid]['workspace_id']==key.workspace_id and sources[sid]['authority']=='PRODUCT_FROZEN_STATE'
+        require(sources[sid]['workspace_id']==key.workspace_id and (sources[sid]['authority']=='PRODUCT_FROZEN_STATE' or (authority.staging_intake is not None
+                    and profile.key.semantic_type=='product-vision' and sid=='project-intake'
+                    and sources[sid]['authority']=='PRODUCT_D_APPROVED_INTAKE'
+                    and sources[sid].get('intake_act_sha256')==authority.staging_intake.act_sha256))
                 and sha(raw[sid])==sources[sid]['physical_sha256'],'SOURCE_AUTHORITY_BLOCK')
         text=raw[sid].decode('utf-8'); _text(text,maximum=4_000_000)
         full.append({'meta':sources[sid],'literal_source_data':text,'representation':'FULL_UTF8'})

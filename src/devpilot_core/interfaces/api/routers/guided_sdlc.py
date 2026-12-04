@@ -10,17 +10,21 @@ from pydantic import BaseModel, Field
 from devpilot_core.application import ApplicationService
 
 from ..dependencies import get_application_service
-from ..models import dispatch_application_request
+from ..models import dispatch_application_request, command_result_to_api_response
+from devpilot_core.application.authoring_runtime_d import enabled as authoring_d_enabled
 
 router = APIRouter(tags=["guided-sdlc"])
 
 
 class PreCodeDraftBody(BaseModel):
-    mode: str = Field(pattern=r"^(MANUAL|IMPORT|DEVPL_MOCK|LOCAL_MODEL)$")
+    mode: str = Field(pattern=r"^(MANUAL|IMPORT|DEVPL_MOCK|LOCAL_MODEL|IE_D)$")
     content: str = Field(default="", max_length=1048576)
     semantic_model: dict[str, Any] | None = None
     model: str = Field(default="", max_length=100)
     regenerate: bool = False
+    d_action: str = Field(default="generate", pattern=r"^(generate|cancel|recover)$")
+    d_job_id: str = Field(default="", pattern=r"^(|job_[0-9a-f]{32})$")
+    d_expected_revision: int | None = Field(default=None, ge=0)
 
 
 class PreCodeApprovalBody(BaseModel):
@@ -55,6 +59,8 @@ def _pre_code_identity(request: Request, service: ApplicationService):
     session = getattr(request.state, "authenticated_session_context", None)
     if principal is None or session is None:
         return None, _json({"operation":"guided_sdlc.pre_code","ok":False,"exit_code":4,"message":"Authenticated human session is required.","data":{},"findings":[{"id":"AUTH_HUMAN_SESSION_REQUIRED_BLOCK","severity":"block","message":"Pre-code wizard requires server-authenticated human context."}]},401)
+    if authoring_d_enabled() and request.method == "POST" and request.url.path != "/api/v1/guided-sdlc/pre-code/stages/product-vision/draft":
+        return None, _json({"ok":False,"message":"I01 staging: only D RAW action permitted.","data":{},"findings":[]},403)
     roles = list(service.rbac.canonical_roles(principal))
     role = roles[0] if roles else ""
     if not role:
@@ -170,7 +176,10 @@ def guided_pre_code_status(request: Request, service: ApplicationService = Depen
     identity, error = _pre_code_identity(request, service)
     if error: return error
     assert identity is not None
-    return _json(*dispatch_application_request(service, operation="guided_sdlc.pre_code.status", payload={"effective_roles":identity["roles"],"workspace_scopes":identity["scopes"]}))
+    payload,status=dispatch_application_request(service, operation="guided_sdlc.pre_code.status", payload={"effective_roles":identity["roles"],"workspace_scopes":identity["scopes"]})
+    if authoring_d_enabled() and status==200 and payload.get("ok"):
+        payload["data"]["pre_code"]["authoring_d"]=service.guided_authoring_d_projection_authenticated(principal=identity["principal"],session=identity["session"])
+    return _json(payload,status)
 
 
 @router.post("/api/v1/guided-sdlc/pre-code/stages/{stage_id}/draft")
@@ -179,6 +188,11 @@ def guided_pre_code_draft(request: Request, stage_id: str, body: PreCodeDraftBod
     if error: return error
     assert identity is not None
     principal=identity["principal"]
+    if authoring_d_enabled() or body.mode=="IE_D":
+        if not authoring_d_enabled() or body.mode!="IE_D" or stage_id!="product-vision" or body.content or body.semantic_model is not None or body.model or body.regenerate:
+            return _json({"ok":False,"message":"I01 D action denied; no legacy fallback.","data":{},"findings":[]},403)
+        result=service.guided_authoring_d_command_authenticated(principal=principal,session=identity["session"],action=body.d_action,stage_id=stage_id,job_id=body.d_job_id,expected_revision=body.d_expected_revision)
+        return _json(*command_result_to_api_response(result,operation="guided_sdlc.pre_code.draft"))
     return _pre_code_content_json(dispatch_application_request(service, operation="guided_sdlc.pre_code.draft", payload={"stage_id":stage_id,"mode":body.mode,"content":body.content,"actor":principal.actor_id,"actor_role":identity["role"],"session_principal":principal.actor_id,"effective_roles":identity["roles"],"workspace_scopes":identity["scopes"],"semantic_model":body.semantic_model,"model":body.model,"regenerate":body.regenerate}))
 
 

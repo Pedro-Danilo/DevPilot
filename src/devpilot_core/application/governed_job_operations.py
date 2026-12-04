@@ -13,7 +13,7 @@ from typing import Any
 
 from devpilot_core.cli_models import CommandResult, ExitCode, Finding, Severity
 
-from .governed_jobs import GovernedJobConflict, GovernedJobFramework, GovernedJobPolicyBlock, GovernedJobStore
+from .governed_jobs import GovernedJobConflict, GovernedJobFramework, GovernedJobPolicyBlock, GovernedJobStore, governed_file_lock
 
 _SECRET_PATTERNS = [
     re.compile(r"(?i)(api[_-]?key|token|secret|password)\s*[:=]\s*[^\s,;]+"),
@@ -148,43 +148,18 @@ class GovernedJobOperationalMetadataStore:
 
 
 class GovernedJobRuntimeLock:
-    """Cross-process lock for UOC-008 operational mutations using atomic mkdir."""
-
+    """Kernel lock, not a deletable age-based directory."""
     def __init__(self, root: Path, *, stale_seconds: int = 60) -> None:
-        self.lock_path = Path(root).resolve() / "outputs/runtime/governed_jobs/.uoc008-operation.lock"
-        self.stale_seconds = max(15, int(stale_seconds))
+        parent=Path(root).resolve()/"outputs/runtime/governed_jobs"
+        self.lock_path=parent/".uoc008-operation-v2.lock"
+        self.legacy_path=parent/".uoc008-operation.lock"
 
     @contextmanager
     def hold(self, *, timeout_seconds: float = 3.0):
-        deadline = time.monotonic() + max(0.1, float(timeout_seconds))
-        self.lock_path.parent.mkdir(parents=True, exist_ok=True)
-        while True:
-            try:
-                self.lock_path.mkdir()
-                (self.lock_path / "owner.json").write_text(json.dumps({"pid": os.getpid(), "acquired_at": _utc_now()}, sort_keys=True), encoding="utf-8")
-                break
-            except FileExistsError:
-                try:
-                    age = time.time() - self.lock_path.stat().st_mtime
-                    if age > self.stale_seconds:
-                        for child in self.lock_path.iterdir():
-                            child.unlink(missing_ok=True)
-                        self.lock_path.rmdir()
-                        continue
-                except OSError:
-                    pass
-                if time.monotonic() >= deadline:
-                    raise GovernedJobConflict("Governed-job operational lock is busy.")
-                time.sleep(0.05)
-        try:
+        if self.legacy_path.exists() or self.legacy_path.is_symlink():
+            raise GovernedJobConflict("Legacy operational lock present; reconcile before migration.")
+        with governed_file_lock(self.lock_path,timeout_seconds=timeout_seconds):
             yield
-        finally:
-            try:
-                for child in self.lock_path.iterdir():
-                    child.unlink(missing_ok=True)
-                self.lock_path.rmdir()
-            except OSError:
-                pass
 
 
 class ControlledProcessTree:
@@ -239,6 +214,7 @@ class GovernedJobOperationsApplicationService:
     def request_cancel(self, *, job_id: str, actor: str, reason: str) -> CommandResult:
         try: record = self.store.load(job_id)
         except KeyError: return self._block("jobs cancel", "Governed job was not found.", "GOVERNED_JOB_NOT_FOUND")
+        if "coordination" in record: return self._block("jobs cancel", "Use the fenced D authority.", "GOVERNED_JOB_FENCED_AUTHORITY_REQUIRED")
         if not record.get("supports_cancel"):
             return self._block("jobs cancel", "Capability does not support cancellation.", "GOVERNED_JOB_CANCEL_UNSUPPORTED")
         if record["status"] not in {"queued", "running"}:
@@ -259,6 +235,7 @@ class GovernedJobOperationsApplicationService:
     def retry(self, *, job_id: str, actor: str, reason: str) -> CommandResult:
         try: record = self.store.load(job_id)
         except KeyError: return self._block("jobs retry", "Governed job was not found.", "GOVERNED_JOB_NOT_FOUND")
+        if "coordination" in record: return self._block("jobs retry", "Use the fenced D authority.", "GOVERNED_JOB_FENCED_AUTHORITY_REQUIRED")
         if record["status"] not in TERMINAL_STATUSES:
             return self._block("jobs retry", "Only terminal jobs may be retried.", "GOVERNED_JOB_RETRY_STATE_BLOCK")
         if int(record.get("retry_count", 0)) >= int(record.get("retry_limit", 0)):
@@ -286,6 +263,7 @@ class GovernedJobOperationsApplicationService:
             record = self.store.load(job_id)
         except KeyError:
             return self._block("jobs progress", "Governed job was not found.", "GOVERNED_JOB_NOT_FOUND")
+        if "coordination" in record: return self._block("jobs progress", "Use the fenced D authority.", "GOVERNED_JOB_FENCED_AUTHORITY_REQUIRED")
         if record.get("status") not in {"running", "cancel-requested", "rollback-running"}:
             return self._block("jobs progress", f"Progress heartbeat is invalid from state {record.get('status')}.", "GOVERNED_JOB_PROGRESS_STATE_BLOCK")
         pct = max(0, min(int(progress_percent), 100))
@@ -309,6 +287,7 @@ class GovernedJobOperationsApplicationService:
         reconciled: list[str] = []
         now = time.time()
         for record in self.store.list():
+            if "coordination" in record: continue
             if record.get("status") not in ACTIVE_STATUSES: continue
             heartbeat = _parse_ts(record.get("last_heartbeat_at")) or _parse_ts(record.get("updated_at")) or now
             if now - heartbeat < max(30, int(stale_after_seconds)): continue
@@ -328,6 +307,7 @@ class GovernedJobOperationsApplicationService:
         return self._pass("jobs reconcile", "Governed-job orphan reconciliation completed.", {"reconciled_job_ids": reconciled, "reconciled_total": len(reconciled)})
 
     def _snapshot(self, record: dict[str, Any]) -> dict[str, Any]:
+        if "coordination" in record: return self.store.coordinated_public(record) | {"capability_id":record["capability_id"], "updated_at":record["updated_at"]}
         item = dict(record); meta = self.metadata.load(str(record["job_id"])); now = time.time()
         created = _parse_ts(record.get("created_at")); updated = _parse_ts(record.get("updated_at")); heartbeat = _parse_ts(record.get("last_heartbeat_at"))
         item["operational"] = {

@@ -1376,7 +1376,19 @@ export interface R0304LocalAuthoringProjection {
   adr_path?: string;
 }
 
+export interface AuthoringDProjection {
+  enabled: true;
+  status: string;
+  allowed_actions: string[];
+  job: { job_id: string; revision: number; phase: string; correlation_id: string; raw_sha256: string | null } | null;
+  raw: string | null;
+  next_action: string;
+  professional_verified: false;
+  source_write_allowed: false;
+}
+
 export interface PreCodeWizardProjection {
+  authoring_d?: AuthoringDProjection;
   project_name?:string;
   architecture_inference_pending?:boolean;
   architecture_workbench_documents?:Record<ArchitectureDocumentKind,ArchitectureDocument>;

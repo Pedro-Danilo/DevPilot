@@ -279,13 +279,13 @@ export class DevPilotApiClient {
     return this.get('/guided-sdlc/pre-code', { retryNetworkErrors: true, timeoutMs: READINESS_REQUEST_TIMEOUT_MS }) as unknown as Promise<DevPilotApplicationResponse<import('./types').PreCodeWizardResponseData>>;
   }
 
-  async preCodeDraft(stageId: string, payload: { mode: 'MANUAL' | 'IMPORT' | 'DEVPL_MOCK' | 'LOCAL_MODEL'; content: string; model?: string; semantic_model?: import('./types').PreCodeSemanticModel | null; regenerate?: boolean }): Promise<DevPilotApplicationResponse> {
+  async preCodeDraft(stageId: string, payload: { mode: 'MANUAL' | 'IMPORT' | 'DEVPL_MOCK' | 'LOCAL_MODEL' | 'IE_D'; content: string; d_action?: 'generate' | 'cancel' | 'recover'; d_job_id?: string; d_expected_revision?: number; model?: string; semantic_model?: import('./types').PreCodeSemanticModel | null; regenerate?: boolean }): Promise<DevPilotApplicationResponse> {
     // Allow CPU-only Ollama extra bounded time for longer dependent documents.
     // Backend ends first; the UI must leave time to receive the governed result.
     // Architecture C07: backend bounds each unit at 200s; keep 25s transport
     // margin and stay below the shared 240s hard cap, without auto-retry.
     const localBudgetMs = stageId === 'scope' ? 495000 : stageId === 'requirements' ? 555000 : stageId === 'architecture' ? 225000 : 225000;
-    return this.post(`/guided-sdlc/pre-code/stages/${encodeURIComponent(stageId)}/draft`, payload, { timeoutMs: payload.mode === 'LOCAL_MODEL' && !payload.content.trim() ? localBudgetMs : READINESS_REQUEST_TIMEOUT_MS });
+    return this.post(`/guided-sdlc/pre-code/stages/${encodeURIComponent(stageId)}/draft`, payload, { timeoutMs: payload.mode === 'IE_D' ? 120000 : payload.mode === 'LOCAL_MODEL' && !payload.content.trim() ? localBudgetMs : READINESS_REQUEST_TIMEOUT_MS });
   }
 
   async preCodeReview(stageId: string): Promise<DevPilotApplicationResponse> {
@@ -1145,10 +1145,11 @@ export class DevPilotApiClient {
       });
     } catch (error) {
       if (error instanceof Error && error.name === 'AbortError') {
-        const uncertainDraft = /^\/guided-sdlc\/pre-code\/stages\/architecture\/draft$/.test(path);
+        const ieD = path === '/guided-sdlc/pre-code/stages/product-vision/draft' && typeof init.body === 'string' && init.body.includes('"mode":"IE_D"');
+        const uncertainDraft = ieD || /^\/guided-sdlc\/pre-code\/stages\/architecture\/draft$/.test(path);
         throw new DevPilotApiError(
           uncertainDraft
-            ? `Architecture: tiempo de espera agotado tras ${timeoutMs} ms; resultado incierto. NO REINTENTES. Detén la validación y conserva los recibos.`
+            ? `${ieD ? "Product Vision D" : "Architecture"}: tiempo de espera agotado tras ${timeoutMs} ms; resultado incierto. NO REINTENTES. Detén la validación y conserva los recibos.`
             : `Tiempo de espera agotado en ${path} después de ${timeoutMs} ms. Selecciona Reintentar o verifica la API local.`,
           408,
           { state: uncertainDraft ? 'execution_unknown' : 'timeout', timeout_ms: timeoutMs,
