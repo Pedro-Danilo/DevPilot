@@ -1848,3 +1848,6 @@ button, .primary-nav__links a { min-height: var(--dp-control-min-target); }
 .architecture-workbench input { min-width:0;max-width:100%; }
 .architecture-workbench [role=tabpanel] > button { margin:.4rem .4rem .4rem 0; }
 @media(max-width:600px){.architecture-workbench{padding:.65rem;}.architecture-workbench [role=tablist] button{flex:1 1 7rem;}.architecture-workbench__actions{flex-direction:column;}}
+
+/* Preserve the RAW text; do not truncate or alter its display content. */
+.authoring-d-raw { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%; }

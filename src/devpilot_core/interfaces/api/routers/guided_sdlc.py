@@ -22,9 +22,13 @@ class PreCodeDraftBody(BaseModel):
     semantic_model: dict[str, Any] | None = None
     model: str = Field(default="", max_length=100)
     regenerate: bool = False
-    d_action: str = Field(default="generate", pattern=r"^(generate|cancel|recover)$")
+    d_action: str = Field(default="generate", pattern=r"^(generate|cancel|recover|review_fixture|request_approval|approve_plan|apply_plan|freeze_plan|plan_successor)$")
     d_job_id: str = Field(default="", pattern=r"^(|job_[0-9a-f]{32})$")
     d_expected_revision: int | None = Field(default=None, ge=0)
+    d_plan_hash: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    d_approval_id: str | None = Field(default=None, max_length=80)
+    d_execution_id: str | None = Field(default=None, max_length=100)
+    d_expected_sha256: str = Field(default="", pattern=r"^(|[0-9a-f]{64})$")
 
 
 class PreCodeApprovalBody(BaseModel):
@@ -191,6 +195,12 @@ def guided_pre_code_draft(request: Request, stage_id: str, body: PreCodeDraftBod
     if authoring_d_enabled() or body.mode=="IE_D":
         if not authoring_d_enabled() or body.mode!="IE_D" or stage_id!="product-vision" or body.content or body.semantic_model is not None or body.model or body.regenerate:
             return _json({"ok":False,"message":"I01 D action denied; no legacy fallback.","data":{},"findings":[]},403)
+        if body.d_action in ('review_fixture','request_approval','approve_plan','apply_plan','freeze_plan','plan_successor'):
+            from devpilot_core.application.authoring_lifecycle_d import command,enabled
+            if not enabled():return _json({"ok":False,"message":"I02 staging act required.","data":{},"findings":[]},403)
+            result=command(service,principal,identity["session"],action=body.d_action,job_id=body.d_job_id,revision=body.d_expected_revision,expected_sha256=body.d_expected_sha256,plan_hash=body.d_plan_hash,approval_id=body.d_approval_id,execution_id=body.d_execution_id)
+            return _json(*command_result_to_api_response(result,operation="guided_sdlc.pre_code.draft"))
+        if body.d_expected_sha256:return _json({"ok":False,"message":"Unexpected I02 binding.","data":{},"findings":[]},403)
         result=service.guided_authoring_d_command_authenticated(principal=principal,session=identity["session"],action=body.d_action,stage_id=stage_id,job_id=body.d_job_id,expected_revision=body.d_expected_revision)
         return _json(*command_result_to_api_response(result,operation="guided_sdlc.pre_code.draft"))
     return _pre_code_content_json(dispatch_application_request(service, operation="guided_sdlc.pre_code.draft", payload={"stage_id":stage_id,"mode":body.mode,"content":body.content,"actor":principal.actor_id,"actor_role":identity["role"],"session_principal":principal.actor_id,"effective_roles":identity["roles"],"workspace_scopes":identity["scopes"],"semantic_model":body.semantic_model,"model":body.model,"regenerate":body.regenerate}))

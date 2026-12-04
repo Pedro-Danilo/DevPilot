@@ -1376,7 +1376,34 @@ export interface R0304LocalAuthoringProjection {
   adr_path?: string;
 }
 
+export interface AuthoringDReviewProjection {
+  schema: string;
+  status: string;
+  q1_status: string;
+  q2_status: string;
+  findings: { code: string; severity: string; reason: string }[];
+  candidate_id?: string;
+  raw_sha256?: string;
+  fidelity_status?: string;
+  approval_allowed: false;
+  freeze_allowed: false;
+  source_write_allowed: false;
+  professional_verified: false;
+  owner_approved: false;
+}
+
+export interface AuthoringDLifecycleProjection {
+  status: string; allowed_actions: string[]; fixture_sha256: string; fixture_text?: string | null;
+  candidate_text?: string; candidate_sha256?: string | null; parent_candidate_id?: string;
+  child_candidate_id?: string; q1_status?: string; q2_status?: string; q2_d_status?: string;
+  plan_expires_at?: string; approval_expires_at?: string; post_owner_status?: string; review_id?: string | null; plan_id?: string | null; plan_hash?: string | null;
+  approval_id?: string | null; approval_status?: string; execution_id?: string | null;
+  frozen_sha256?: string | null; diff?: {content?:string} | string | null;
+  successor?: Record<string,unknown> | null; professional_verified: false;
+}
 export interface AuthoringDProjection {
+  lifecycle_d?: AuthoringDLifecycleProjection;
+  review_d?: AuthoringDReviewProjection;
   enabled: true;
   status: string;
   allowed_actions: string[];

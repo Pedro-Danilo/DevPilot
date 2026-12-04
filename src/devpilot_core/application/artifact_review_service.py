@@ -68,6 +68,17 @@ class ArtifactReviewApplicationService:
         return review_proposal(ctx,round_,evaluated,ledger,intent=intent,coverage=coverage,reviewers=reviewers,rendered=rendered,owner_bytes=owner_bytes,current_candidate_sha256=current_candidate_sha256,current_candidate_id=current_candidate_id,lifecycle=lifecycle,lifecycle_policy_sha256=lifecycle_policy_sha256,enabled=enabled)
 
     @staticmethod
+    def inspect_persisted_authoring_d(*, record, context, request, route, actor_id, act_sha256, enabled=False):
+        """Read-only I02 port: verify I01's canonical checkpoint and run Q1.
+
+        Not a legacy review record, approval, semantic witness or writer grant.
+        Trusted server callers must resolve the live authority and request anew.
+        """
+        from .authoring_review_checkpoint_d import inspect_checkpoint
+        return inspect_checkpoint(record=record, context=context, request=request, route=route,
+                                  actor_id=actor_id, act_sha256=act_sha256, enabled=enabled)
+
+    @staticmethod
     def refine_authoring_candidate_d(ctx,parent,critique,router,request,binding,ledger,permit,policy,*,parent_context,parent_packets,parent_reviewers,parent_reports,author_ref,arm,round_limit,enabled=False):
         """I04 internal D proposal; no source write or approval transition."""
         from .authoring_quality_d import refine_candidate
@@ -186,12 +197,26 @@ class ArtifactReviewApplicationService:
         return CommandResult("artifact review status", True, ExitCode.PASS, "Artifact review loaded.", data={"review": record}, findings=[])
 
     def freeze(self, *, review_id: str, execution_id: str, actor: str, actor_role: str, session_principal: str) -> CommandResult:
+        from .authoring_lifecycle_d import guard_freeze
+        try:guard_freeze(self.platform_root,review_id,execution_id,actor)
+        except ValueError:return self._block("artifact review freeze", "I02_DEDICATED_FREEZE_REQUIRED", "Staging freeze requires exact dedicated command.")
         got = self.get(review_id=review_id)
         if not got.ok:
             return got
         record = deepcopy(got.data["review"])
+        if not actor.strip() or actor != session_principal or actor_role != "owner":
+            return self._block("artifact review freeze", "GSDLC04D_FREEZE_ROLE_BINDING_BLOCK", "Exact authenticated Owner required.")
         if record.get("status") == "FROZEN":
-            return CommandResult("artifact review freeze", True, ExitCode.PASS, "Artifact is already frozen; idempotent result returned.", data={"review": record}, findings=[Finding("GSDLC04D_FREEZE_IDEMPOTENT_PASS", "Frozen artifact already matches this review record.", Severity.INFO)])
+            frozen = record.get("freeze_record") or {}
+            target = self._target(str(record["relative_path"]))
+            exact = (frozen.get("review_id")==review_id and frozen.get("execution_id")==execution_id
+                     and record.get("execution_id")==execution_id and frozen.get("actor")==actor
+                     and frozen.get("actor_role")==actor_role and frozen.get("session_principal")==session_principal
+                     and record.get("approval_valid") is True and target is not None and target.is_file()
+                     and hashlib.sha256(target.read_bytes()).hexdigest()==record.get("approved_sha256")==frozen.get("approved_sha256"))
+            if not exact:
+                return self._block("artifact review freeze", "GSDLC04D_FREEZE_REPLAY_BLOCK", "Frozen identity, execution or physical hash changed; reconcile, do not reuse approval.")
+            return CommandResult("artifact review freeze", True, ExitCode.PASS, "Artifact is already frozen; idempotent result returned.", data={"review": record,"freeze_record":frozen}, findings=[Finding("GSDLC04D_FREEZE_IDEMPOTENT_PASS", "Frozen artifact already matches this review record.", Severity.INFO)])
         if record.get("status") != "APPROVAL_REQUIRED":
             return self._block("artifact review freeze", "GSDLC04D_FREEZE_STATE_BLOCK", "Freeze is allowed only after validation/plan reached APPROVAL_REQUIRED.")
         execution = self.executions.get_execution(execution_id=execution_id)

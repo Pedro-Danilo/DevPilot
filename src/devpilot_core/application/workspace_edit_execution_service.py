@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import stat
 import tempfile
@@ -109,6 +110,22 @@ class WorkspaceEditExecutionApplicationService:
         approval_id: str,
         actor: str = "local-owner",
     ) -> CommandResult:
+        # Reuse the local kernel lock primitive already used by the job store.
+        # One writer per control root; never remove a lock based on its age.
+        from .governed_jobs import governed_file_lock, GovernedJobError
+        try:
+            context = self.documents.context_resolver.resolve()
+            control = self._control_root(context.effective_workspace_root)
+            if control is None:
+                return self._block("workspace edit apply", "UOC005_CONTROL_ROOT_SCOPE_BLOCK", "Invalid control root.")
+            with governed_file_lock(control / ".workspace-writer.lock", timeout_seconds=10):
+                if self._control_root(self.documents.context_resolver.resolve().effective_workspace_root) != control:
+                    return self._block("workspace edit apply", "UOC005_CONTROL_DRIFT_BLOCK", "Control context changed under lock.")
+                return self._apply_locked(plan_id=plan_id, plan_hash=plan_hash, approval_id=approval_id, actor=actor)
+        except (GovernedJobError, OSError, ValueError, TypeError, AttributeError):
+            return self._block("workspace edit apply", "UOC005_WRITE_UNCERTAIN_BLOCK", "Writer unavailable or result uncertain; inspect execution/intent, do not retry blindly.")
+
+    def _apply_locked(self, *, plan_id: str, plan_hash: str, approval_id: str, actor: str) -> CommandResult:
         started = time.perf_counter()
         plan_result = self.plans.get_plan(plan_id=plan_id)
         plan = self._plan_from_result(plan_result)
@@ -116,11 +133,8 @@ class WorkspaceEditExecutionApplicationService:
             return self._dependency_block("workspace edit apply", plan_result, "UOC005_PLAN_UNAVAILABLE_BLOCK")
         if str(plan.get("plan_hash")) != str(plan_hash or ""):
             return self._block("workspace edit apply", "UOC005_PLAN_HASH_MISMATCH_BLOCK", "Apply hash does not match the immutable edit plan.")
-        recheck = self.plans.recheck(plan_id=plan_id, plan_hash=plan_hash)
-        if not recheck.ok:
-            return self._dependency_block("workspace edit apply", recheck, "UOC005_PRE_APPLY_RECHECK_BLOCK")
         actor = str(actor or "local-owner").strip() or "local-owner"
-        target, workspace_root, relative_path = self._resolve_target(plan)
+        target, workspace_root, relative_path = self._resolve_target(plan, allow_existing_create=True)
         if target is None or workspace_root is None:
             return self._block("workspace edit apply", "UOC005_TARGET_SCOPE_BLOCK", "The plan target is no longer an allowed workspace document.", path=relative_path)
         control_root = self._control_root(workspace_root)
@@ -128,6 +142,10 @@ class WorkspaceEditExecutionApplicationService:
             return self._block("workspace edit apply", "UOC005_CONTROL_ROOT_SCOPE_BLOCK", "UOC-005 control root must be outside the active workspace.")
 
         proposed = str(plan.get("proposed_content") or "")
+        from .authoring_lifecycle_d import guard_writer
+        try:guard_writer(self.platform_root,plan,approval_id,actor)
+        except (ValueError, OSError, KeyError, TypeError, AttributeError):
+            return self._block("workspace edit apply","IE_I02_EFFECT_SCOPE_BLOCK","I02 exact staging act/plan/target not authorized.")
         policy = PolicyEngine(self.platform_root, allowed_external_roots=configured_external_workspace_roots(), approval_auth_store=self.approval_auth_store).evaluate(
             PolicyRequest(
                 action=APPLY_ACTION,
@@ -157,8 +175,28 @@ class WorkspaceEditExecutionApplicationService:
         existing = self._read_record(record_path)
         operation = str(plan.get("document", {}).get("operation") or "modify")
         current_sha = _sha_file(target) if target.is_file() else ("0" * 64)
-        if existing and existing.get("status") == "applied" and current_sha == str(plan["document"]["proposed_sha256"]):
-            return CommandResult("workspace edit apply", True, ExitCode.PASS, "Approved document apply was already completed; idempotent result returned.", data={"summary": {**self._summary(plan, mutations=True), "execution_id": execution_id, "idempotent": True}, "execution": existing}, findings=[Finding("UOC005_APPLY_IDEMPOTENT_PASS", "Existing successful execution matches the proposed document hash.", Severity.INFO, path=relative_path)])
+        if existing is not None:
+            exact = {"execution_id": execution_id, "status": "applied", "actor": actor,
+                     "plan_id": plan_id, "plan_hash": plan_hash, "approval_id": approval_id,
+                     "workspace_id": plan.get("workspace_id"), "relative_path": relative_path,
+                     "pre_sha256": plan["document"]["document_sha_before"],
+                     "proposed_sha256": plan["document"]["proposed_sha256"],
+                     "post_sha256": current_sha}
+            if all(existing.get(k)==v for k,v in exact.items()) and current_sha==exact["proposed_sha256"]:
+                return CommandResult("workspace edit apply", True, ExitCode.PASS, "Approved document apply was already completed; no new write.", data={"summary": {**self._summary(plan, mutations=False), "execution_id": execution_id, "idempotent": True}, "execution": existing}, findings=[Finding("UOC005_APPLY_IDEMPOTENT_PASS", "Existing successful execution matches exact approval and document hash.", Severity.INFO, path=relative_path)])
+            return self._block("workspace edit apply", "UOC005_EXISTING_EXECUTION_BLOCK", "An existing execution is not an exact successful replay; do not repeat.", path=relative_path)
+        if record_path.exists() or record_path.is_symlink():
+            return self._block("workspace edit apply", "UOC005_EXECUTION_RECORD_INVALID", "Unreadable execution record; do not overwrite.", path=relative_path)
+        intent_path = record_path.with_suffix(".intent.json")
+        if intent_path.exists() or intent_path.is_symlink():
+            return self._block("workspace edit apply", "UOC005_APPLY_RESULT_UNCERTAIN", "A prior durable intent has no confirmed result; inspect, do not repeat the write.", path=relative_path, metadata={"execution_id":execution_id})
+        if self._unresolved_intent(control_root, workspace_root, relative_path):
+            return self._block("workspace edit apply", "UOC005_TARGET_INTENT_UNCERTAIN", "An unresolved write intent blocks new approvals for this target; reconcile first.", path=relative_path)
+        # A previously applied create/modify would fail this preimage check.
+        # Only an exact successful existing receipt above can be replayed.
+        recheck = self.plans.recheck(plan_id=plan_id, plan_hash=plan_hash)
+        if not recheck.ok:
+            return self._dependency_block("workspace edit apply", recheck, "UOC005_PRE_APPLY_RECHECK_BLOCK")
 
         base_sha = str(plan["document"]["document_sha_before"])
         if current_sha != base_sha:
@@ -176,7 +214,21 @@ class WorkspaceEditExecutionApplicationService:
         else:
             backup_sha = "0" * 64
 
+        # The intent is immutable evidence in the existing UOC-005 control root,
+        # not a second lifecycle store. Its presence prevents silent replay if
+        # the process terminates between the write and the terminal receipt.
+        intent = {"schema":"UOC005-APPLY-INTENT/1", "execution_id":execution_id,
+                  "workspace_id":plan.get("workspace_id"),"workspace_root_sha256":hashlib.sha256(str(workspace_root).encode()).hexdigest(),
+                  "relative_path":relative_path,"operation":operation,"actor":actor,
+                  "plan_id":plan_id,"plan_hash":plan_hash,"approval_id":approval_id,
+                  "pre_sha256":base_sha,"proposed_sha256":plan["document"]["proposed_sha256"],
+                  "backup_sha256":backup_sha,"backup_ref":backup_path.relative_to(control_root).as_posix(),"at":_now()}
+        self._write_intent(intent_path,intent)
+        if self.failure_injection_stage == "after-intent-before-write":
+            return self._block("workspace edit apply", "UOC005_APPLY_RESULT_UNCERTAIN", "Controlled interruption after durable intent.", metadata={"execution_id":execution_id})
         self._atomic_write(target, proposed.encode("utf-8"), mode=before_mode)
+        if self.failure_injection_stage == "after-write-before-receipt":
+            return self._block("workspace edit apply", "UOC005_APPLY_RESULT_UNCERTAIN", "Controlled interruption after write before result receipt.", metadata={"execution_id":execution_id})
         post_sha = _sha_file(target)
         post_findings = self._post_validate(plan, target)
         if self.failure_injection_stage == "after-write-before-validation":
@@ -269,8 +321,71 @@ class WorkspaceEditExecutionApplicationService:
         record_path = self._find_record(execution_id)
         record = self._read_record(record_path) if record_path else None
         if not record:
+            observation=self._inspect_pending_intent(execution_id)
+            if observation is not None:
+                return CommandResult("workspace edit execution status",False,ExitCode.BLOCK,"Apply has a durable intent but no confirmed terminal receipt. No automatic replay or freeze.",data={"summary":observation},findings=[Finding("UOC005_APPLY_RESULT_UNCERTAIN","Physical state is an observation, not an applied execution receipt.",Severity.BLOCK)])
             return self._block("workspace edit execution status", "UOC005_EXECUTION_NOT_FOUND_BLOCK", "Execution record does not exist in the configured UOC-005 control root.")
         return CommandResult("workspace edit execution status", True, ExitCode.PASS, "UOC-005 execution record loaded.", data={"execution": record, "summary": {"execution_id": execution_id, "status": record.get("status"), "preliminary": True}}, findings=[])
+
+    @staticmethod
+    def _write_intent(path: Path, intent: dict[str, Any]) -> None:
+        path.parent.mkdir(parents=True,exist_ok=True)
+        # Exclusive creation is intentional: incomplete intent is itself an
+        # uncertain state, not a disposable file to remove and retry.
+        fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL|getattr(os,"O_BINARY",0),0o600)
+        with os.fdopen(fd,"wb") as handle:
+            handle.write((json.dumps(intent,sort_keys=True,ensure_ascii=False)+"\n").encode("utf-8"))
+            handle.flush();os.fsync(handle.fileno())
+        if os.name!="nt":
+            dir_fd=os.open(path.parent,os.O_RDONLY|getattr(os,"O_DIRECTORY",0))
+            try: os.fsync(dir_fd)
+            finally: os.close(dir_fd)
+
+    def _unresolved_intent(self, control: Path, workspace_root: Path, relative_path: str) -> bool:
+        records = control / "records"
+        if not records.exists():
+            return records.is_symlink()
+        if self._physical_target(control, "records") is None or not records.is_dir():
+            return True
+        root_sha = hashlib.sha256(str(workspace_root.resolve()).encode()).hexdigest()
+        for n, path in enumerate(records.glob("*.intent.json")):
+            if n >= 10000:
+                return True
+            intent = self._read_record(path)
+            eid = path.name.removesuffix(".intent.json")
+            if (not intent or intent.get("schema") != "UOC005-APPLY-INTENT/1"
+                    or re.fullmatch(r"uedit_[0-9a-f]{32}", eid) is None or intent.get("execution_id") != eid):
+                return True
+            if intent.get("workspace_root_sha256") != root_sha or intent.get("relative_path") != relative_path:
+                continue
+            terminal = self._read_record(records / f"{eid}.json")
+            keys = ("execution_id", "workspace_id", "relative_path", "plan_id", "plan_hash", "approval_id", "actor", "pre_sha256", "proposed_sha256")
+            if (not terminal or terminal.get("status") not in {"applied", "rolled-back-automatic", "rolled-back-manual"}
+                    or any(terminal.get(k) != intent.get(k) for k in keys)):
+                return True
+        return False
+
+    def _inspect_pending_intent(self, execution_id: str) -> dict[str, Any] | None:
+        if not isinstance(execution_id,str) or re.fullmatch(r"uedit_[0-9a-f]{32}",execution_id) is None:
+            return None
+        try:
+            context=self.documents.context_resolver.resolve();root=context.effective_workspace_root.resolve()
+            control=self._control_root(root)
+            if control is None:return None
+            path=control/"records"/f"{execution_id}.intent.json"
+            if not path.exists() and not path.is_symlink():return None
+            result={"execution_id":execution_id,"status":"APPLY_RESULT_UNCERTAIN","observation":"UNVERIFIED_INTENT","retry_allowed":False,"freeze_allowed":False,"source_mutations_performed":False}
+            intent=self._read_record(path)
+            if not intent or intent.get("schema")!="UOC005-APPLY-INTENT/1" or intent.get("execution_id")!=execution_id or intent.get("workspace_id")!=context.active_workspace_id or intent.get("workspace_root_sha256")!=hashlib.sha256(str(root).encode()).hexdigest():return result
+            rel=intent.get("relative_path","")
+            target=self._physical_target(root,rel)
+            if target is None:return result
+            if target.exists() and not target.is_file():return result
+            current=_sha_file(target) if target.is_file() else "0"*64
+            result.update(observation="PROPOSED_BYTES_PRESENT" if current==intent.get("proposed_sha256") else "PREIMAGE_PRESENT" if current==intent.get("pre_sha256") else "DIVERGENT_BYTES",current_sha256=current,pre_sha256=intent.get("pre_sha256"),proposed_sha256=intent.get("proposed_sha256"))
+            return result
+        except (OSError,ValueError,TypeError,AttributeError):
+            return {"execution_id":execution_id,"status":"APPLY_RESULT_UNCERTAIN","observation":"UNVERIFIED_INTENT","retry_allowed":False,"freeze_allowed":False,"source_mutations_performed":False}
 
     def request_rollback_approval(
         self,
@@ -318,6 +433,22 @@ class WorkspaceEditExecutionApplicationService:
         approval_id: str,
         actor: str = "local-owner",
     ) -> CommandResult:
+        from .governed_jobs import governed_file_lock, GovernedJobError
+        try:
+            context=self.documents.context_resolver.resolve();control=self._control_root(context.effective_workspace_root)
+            if control is None:return self._block("workspace edit rollback","UOC005_CONTROL_ROOT_SCOPE_BLOCK","Invalid control root.")
+            with governed_file_lock(control/".workspace-writer.lock",timeout_seconds=10):
+                if self._control_root(self.documents.context_resolver.resolve().effective_workspace_root)!=control:
+                    return self._block("workspace edit rollback","UOC005_CONTROL_DRIFT_BLOCK","Control context changed under lock.")
+                return self._rollback_locked(execution_id=execution_id,approval_id=approval_id,actor=actor)
+        except (GovernedJobError,OSError,ValueError,TypeError,AttributeError):
+            return self._block("workspace edit rollback","UOC005_ROLLBACK_UNCERTAIN_BLOCK","Rollback unavailable or uncertain; inspect, do not repeat blindly.")
+
+    def _rollback_locked(self, *, execution_id: str, approval_id: str, actor: str) -> CommandResult:
+        from .authoring_runtime_d import enabled as i01_enabled
+        from .authoring_lifecycle_d import enabled as i02_enabled
+        if i01_enabled() or i02_enabled():
+            return self._block("workspace edit rollback", "IE_I02_ROLLBACK_SCOPE_BLOCK", "Manual rollback requires a separate staging act; automatic compensation remains in apply.")
         status = self.get_execution(execution_id=execution_id)
         if not status.ok:
             return status
@@ -328,7 +459,8 @@ class WorkspaceEditExecutionApplicationService:
         actor = str(actor or "local-owner").strip() or "local-owner"
         binding_hash = _rollback_binding_hash(record)
         workspace_root = self.documents.context_resolver.resolve().effective_workspace_root
-        target = (workspace_root / str(record["relative_path"])).resolve()
+        target=self._physical_target(workspace_root,str(record["relative_path"]))
+        if target is None:return self._block("workspace edit rollback","UOC005_ROLLBACK_TARGET_BLOCK","Unsafe rollback target.")
         policy = PolicyEngine(self.platform_root, allowed_external_roots=configured_external_workspace_roots(), approval_auth_store=self.approval_auth_store).evaluate(
             PolicyRequest(
                 action=ROLLBACK_ACTION,
@@ -350,6 +482,8 @@ class WorkspaceEditExecutionApplicationService:
         control_root = self._control_root(workspace_root)
         if control_root is None:
             return self._block("workspace edit rollback", "UOC005_CONTROL_ROOT_SCOPE_BLOCK", "UOC-005 control root must be outside the active workspace.")
+        if self._unresolved_intent(control_root, workspace_root, str(record["relative_path"])):
+            return self._block("workspace edit rollback", "UOC005_TARGET_INTENT_UNCERTAIN", "An unresolved write intent blocks rollback until reconciliation.")
         backup_path = (control_root / str(record.get("backup_ref") or "")).resolve()
         try:
             backup_path.relative_to(control_root.resolve())
@@ -382,8 +516,8 @@ class WorkspaceEditExecutionApplicationService:
         if record.get("status") != "applied":
             return self._block("workspace edit rollback eligibility", "UOC005_ROLLBACK_STATE_BLOCK", "Manual rollback is available only for an applied execution that has not already been rolled back.", metadata={"execution_id": execution_id, "status": record.get("status")})
         context = self.documents.context_resolver.resolve()
-        target = (context.effective_workspace_root / str(record.get("relative_path") or "")).resolve()
-        if not target.is_file() or _sha_file(target) != str(record.get("post_sha256") or ""):
+        target=self._physical_target(context.effective_workspace_root,str(record.get("relative_path") or ""))
+        if target is None or context.active_workspace_id!=record.get("workspace_id") or not target.is_file() or _sha_file(target)!=str(record.get("post_sha256") or ""):
             return self._block("workspace edit rollback eligibility", "UOC005_ROLLBACK_STALE_BLOCK", "Document no longer matches the applied post hash; bounded rollback fails closed.", path=str(record.get("relative_path") or ""))
         git = GitAdapter(context.effective_workspace_root).file_status(str(record.get("relative_path") or ""))
         if not git.ok:
@@ -406,21 +540,33 @@ class WorkspaceEditExecutionApplicationService:
             findings.append(Finding("UOC005_POST_HASH_BLOCK", "Applied document hash does not match the immutable proposal.", Severity.BLOCK, path=str(plan["document"]["relative_path"])))
         return findings
 
-    def _resolve_target(self, plan: dict[str, Any]) -> tuple[Path | None, Path | None, str]:
+    @staticmethod
+    def _physical_target(root: Path, relative_path: str) -> Path | None:
+        # Inspect the unresolved path; checking is_symlink after resolve is too late.
+        if not isinstance(relative_path,str) or not relative_path or "\\" in relative_path or ":" in relative_path or relative_path.startswith("/") or any(x in ("", ".", "..") for x in relative_path.split("/")):
+            return None
+        root=root.resolve(); target=root/relative_path
+        for part in (target,*target.parents):
+            try: st=part.lstat()
+            except FileNotFoundError:continue
+            if stat.S_ISLNK(st.st_mode) or getattr(st,"st_file_attributes",0)&0x400:return None
+        try:target.resolve().relative_to(root)
+        except ValueError:return None
+        return target
+
+    def _resolve_target(self, plan: dict[str, Any], *, allow_existing_create: bool = False) -> tuple[Path | None, Path | None, str]:
         relative_path = str(plan.get("document", {}).get("relative_path") or "")
         document_id = str(plan.get("document", {}).get("document_id") or "")
         operation = str(plan.get("document", {}).get("operation") or "modify")
         context = self.documents.context_resolver.resolve()
-        target = (context.effective_workspace_root / relative_path).resolve()
-        try:
-            target.relative_to(context.effective_workspace_root.resolve())
-        except ValueError:
-            return None, None, relative_path
-        if target.is_symlink() or target.parent.is_symlink() or not target.parent.is_dir():
+        if not context.valid or context.active_workspace_id!=plan.get("workspace_id") or context.effective_workspace_root is None:
+            return None,None,relative_path
+        target=self._physical_target(context.effective_workspace_root,relative_path)
+        if target is None or not target.parent.is_dir():
             return None, None, relative_path
         governed_artifact_plan = str(plan.get("schema_id") or "") == "devpilot.gsdlc04d.artifact_apply_plan.v1"
         if operation == "create":
-            if target.exists():
+            if target.exists() and (not allow_existing_create or not target.is_file()):
                 return None, None, relative_path
             return target, context.effective_workspace_root.resolve(), relative_path
         if governed_artifact_plan:
@@ -448,7 +594,7 @@ class WorkspaceEditExecutionApplicationService:
             return root
 
     def _find_record(self, execution_id: str) -> Path | None:
-        if not execution_id.startswith("uedit_"):
+        if not isinstance(execution_id, str) or re.fullmatch(r"uedit_[0-9a-f]{32}", execution_id) is None:
             return None
         try:
             workspace_root = self.documents.context_resolver.resolve().effective_workspace_root
@@ -531,11 +677,17 @@ class WorkspaceEditExecutionApplicationService:
 
     @staticmethod
     def _read_record(path: Path | None) -> dict[str, Any] | None:
-        if path is None or not path.is_file():
+        if path is None:
             return None
         try:
+            for part in (path, *path.parents):
+                st = part.lstat()
+                if stat.S_ISLNK(st.st_mode) or getattr(st, "st_file_attributes", 0) & 0x400:
+                    return None
+            if not stat.S_ISREG(path.lstat().st_mode):
+                return None
             data = json.loads(path.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError):
+        except (json.JSONDecodeError, OSError, UnicodeError):
             return None
         return data if isinstance(data, dict) else None
 

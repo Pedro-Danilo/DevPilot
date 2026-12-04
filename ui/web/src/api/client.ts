@@ -279,7 +279,7 @@ export class DevPilotApiClient {
     return this.get('/guided-sdlc/pre-code', { retryNetworkErrors: true, timeoutMs: READINESS_REQUEST_TIMEOUT_MS }) as unknown as Promise<DevPilotApplicationResponse<import('./types').PreCodeWizardResponseData>>;
   }
 
-  async preCodeDraft(stageId: string, payload: { mode: 'MANUAL' | 'IMPORT' | 'DEVPL_MOCK' | 'LOCAL_MODEL' | 'IE_D'; content: string; d_action?: 'generate' | 'cancel' | 'recover'; d_job_id?: string; d_expected_revision?: number; model?: string; semantic_model?: import('./types').PreCodeSemanticModel | null; regenerate?: boolean }): Promise<DevPilotApplicationResponse> {
+  async preCodeDraft(stageId: string, payload: { mode: 'MANUAL' | 'IMPORT' | 'DEVPL_MOCK' | 'LOCAL_MODEL' | 'IE_D'; content: string; d_action?: 'generate' | 'cancel' | 'recover' | 'review_fixture' | 'request_approval' | 'approve_plan' | 'apply_plan' | 'freeze_plan' | 'plan_successor'; d_expected_sha256?: string; d_plan_hash?: string | null; d_approval_id?: string | null; d_execution_id?: string | null; d_job_id?: string; d_expected_revision?: number; model?: string; semantic_model?: import('./types').PreCodeSemanticModel | null; regenerate?: boolean }): Promise<DevPilotApplicationResponse> {
     // Allow CPU-only Ollama extra bounded time for longer dependent documents.
     // Backend ends first; the UI must leave time to receive the governed result.
     // Architecture C07: backend bounds each unit at 200s; keep 25s transport

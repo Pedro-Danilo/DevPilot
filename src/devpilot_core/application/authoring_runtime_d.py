@@ -90,7 +90,7 @@ def _historical_bootstrap(service,principal,receipt,target):
     require(old is not None and 'owner' in old.roles and _utc(old.created_at)<=decision<=done<_utc(record.expires_at) and done<_utc(old.absolute_expires_at) and (old.revoked_at is None or done<=_utc(old.revoked_at)) and done<=datetime.now(timezone.utc),'D_BOOTSTRAP_AUTH_BLOCK')
 
 
-def _prepare(service,principal,session):
+def _prepare(service,principal,session,*,parent_hash=None):
     _live_session(service,principal,session);a,h=_act(service);root=service.root;target=root.parent/'w'/WORKSPACE
     rr=_read(root/'outputs/runtime/active_workspace_registry.json');reg=strict_json(rr)
     require(reg['active_workspace_id']==WORKSPACE,'D_RUNTIME_SCOPE_BLOCK')
@@ -109,7 +109,7 @@ def _prepare(service,principal,session):
     facets=tuple(Facet(o,'primary',True) for o in profile.obligations);links=[]
     for o in profile.obligations:
         q=CLAUSES[o];start=raw.index(q.encode());links.append(EvidenceLink(o,'primary','project-intake',start,start+len(q.encode()),q,'FACT'))
-    brief=TaskBrief('ie-pv-d-brief',AuthoringIntent('product-vision','CREATE_NEW_DOCUMENT',profile.obligations,('No afirmar decisiones ni calidad profesional',),profile.profile_version),'Preparar Product Vision del ensayo sintético','Owner',('Conservar todas las obligaciones y fuentes','No aprobar ni congelar'),('project-intake',),facets,('OWNER-DECISIONS-PENDING',))
+    brief=TaskBrief('ie-pv-d-brief',AuthoringIntent('product-vision','REFINE_EXISTING_DOCUMENT' if parent_hash else 'CREATE_NEW_DOCUMENT',profile.obligations,('No afirmar decisiones ni calidad profesional',),profile.profile_version,parent_hash),'Preparar Product Vision del ensayo sintético','Owner',('Conservar todas las obligaciones y fuentes','No aprobar ni congelar'),('project-intake',),facets,('OWNER-DECISIONS-PENDING',))
     ctx=ContextPackV2Builder(root).build_authoring(authority=reader,principal=principal,key=key,binding=ProfileBinding(profile.catalog_sha256,profile.profile_version,profile.rubric_version),brief=brief,requests=(SourceRequest(WORKSPACE,'project-intake',sha(raw),state.sequence),),links=tuple(links),budget=ContextBudgetPlan(100000,6000,2000,h),enabled=True)
     base=ModelCapabilityCatalog(root);require(sha(_read(base.source_path))==a['catalog_sha256'],'D_RUNTIME_CATALOG_BLOCK')
     payload=deepcopy(base.payload)
@@ -122,7 +122,7 @@ def _prepare(service,principal,session):
     return a,h,ctx,router,policy,ledger,req,slots
 
 
-def _projection(service,h,principal,job=None):
+def _projection(service,h,principal,prepared):
     jobs=service.governed_jobs;rows=[r for r in jobs.store.list() if r.get('workspace_id')==WORKSPACE and r.get('coordination',{}).get('act_sha256')==h]
     require(len(rows)<=1,'D_RUNTIME_JOB_CONFLICT')
     data={'enabled':True,'workspace_id':WORKSPACE,'status':'READY' if not rows else 'EXISTING_JOB','allowed_actions':['generate'] if not rows else ['inspect'],'job':None,'raw':None,'professional_verified':False,'source_write_allowed':False,'next_action':'Generate D RAW' if not rows else 'Inspect existing attempt; no automatic retry'}
@@ -133,7 +133,26 @@ def _projection(service,h,principal,job=None):
         data['job']=jobs.store.coordinated_public(r);data['status']=c['phase'];data['allowed_actions']=data['job']['allowed_actions']
         if c['phase']=='QUEUED':data['allowed_actions']=['inspect','generate','cancel']
         if data.get('recovery_required'):data['allowed_actions']=['inspect','recover'];data['next_action']='Recover expired lease; no replay after intent'
-        if c.get('checkpoint') and c['checkpoint']['raw_b64'] is not None:data['raw']=base64.b64decode(c['checkpoint']['raw_b64'],validate=True).decode('utf-8')
+        if c.get('checkpoint') and c['checkpoint']['raw_b64'] is not None:
+            data['raw']=base64.b64decode(c['checkpoint']['raw_b64'],validate=True).decode('utf-8')
+        if c['phase']=='RAW_CAPTURED':
+            from devpilot_core.modeling.authoring_d import select_d
+            _,_,ctx,router,policy,_,req,_=prepared
+            # No model invocation, no second store, no approval. The route is
+            # recomputed from server authority rather than accepted from UI.
+            try:
+                data['review_d']=service.artifact_reviews.inspect_persisted_authoring_d(
+                    record=r,context=ctx,request=req,route=select_d(router,req,policy),
+                    actor_id=principal.actor_id,act_sha256=h,enabled=True)
+            except (ValueError,KeyError,TypeError,AttributeError,IndexError,StopIteration):
+                data['review_d']={'schema':'IE-I02-CHECKPOINT-REVIEW/1','status':'BLOCK',
+                                  'q1_status':'NOT_VERIFIED','q2_status':'Q2_PENDING','findings':[],
+                                  'approval_allowed':False,'freeze_allowed':False,'source_write_allowed':False,
+                                  'professional_verified':False,'owner_approved':False}
+
+    from .authoring_lifecycle_d import enabled as i02_enabled, projection as i02_projection
+    if i02_enabled():
+        data['lifecycle_d']=i02_projection(service,principal,data)
     return data
 
 
@@ -141,8 +160,8 @@ def project(service,principal,session):
     try:
         _live_session(service,principal,session);a,h=_act(service)
         # Revalidate intake on status too; fail closed if evidence drifted.
-        _prepare(service,principal,session)
-        return _projection(service,h,principal)
+        prepared=_prepare(service,principal,session)
+        return _projection(service,h,principal,prepared)
     except Exception:
         return {'enabled':True,'status':'BLOCK','allowed_actions':[],'job':None,'raw':None,'next_action':'D act, scope or source evidence invalid; no legacy fallback','professional_verified':False,'source_write_allowed':False}
 
@@ -150,10 +169,11 @@ def project(service,principal,session):
 def command(service,principal,session,*,action,stage_id,job_id='',expected_revision=None):
     try:
         require(stage_id=='product-vision' and action in ('generate','cancel','recover'),'D_RUNTIME_ACTION_BLOCK')
-        a,h,ctx,router,policy,ledger,req,slots=_prepare(service,principal,session)
+        prepared=_prepare(service,principal,session)
+        a,h,ctx,router,policy,ledger,req,slots=prepared
         fw=service.governed_jobs
         if action in ('cancel','recover'):
-            p=_projection(service,h,principal);require(p['job'] is not None and p['job']['job_id']==job_id and type(expected_revision) is int,'D_RUNTIME_ACTION_BLOCK')
+            p=_projection(service,h,principal,prepared);require(p['job'] is not None and p['job']['job_id']==job_id and type(expected_revision) is int,'D_RUNTIME_ACTION_BLOCK')
             if action=='cancel':fw.cancel_authoring_d(job_id,expected_revision=expected_revision,actor_id=principal.actor_id)
             else:fw.recover_authoring_d(job_id,expected_revision=expected_revision)
         else:
@@ -165,6 +185,6 @@ def command(service,principal,session,*,action,stage_id,job_id='',expected_revis
                 latest=_prepare(service,principal,session)
                 require(latest[1]==h and latest[6].request_sha256==req.request_sha256,'D_RUNTIME_BINDING_DRIFT')
             execute_claimed_d(fw,job,ctx,router,ledger,policy,req,slots,author_ref=principal.actor_id,expires_at=min(a['expires_at'],int(time.time())+300),authorize_dispatch=recheck)
-        return CommandResult('guided pre-code D',True,ExitCode.PASS,'D attempt state recorded; no professional approval.',data={'authoring_d':_projection(service,h,principal)},findings=[])
+        return CommandResult('guided pre-code D',True,ExitCode.PASS,'D attempt state recorded; no professional approval.',data={'authoring_d':_projection(service,h,principal,prepared)},findings=[])
     except Exception:
         return CommandResult('guided pre-code D',False,ExitCode.BLOCK,'D authoring blocked; inspect existing state, no retry or legacy fallback.',data={},findings=[Finding('IE_I01_D_RUNTIME_BLOCK','Authorization, binding or execution not confirmed.',Severity.BLOCK)])
