@@ -1464,21 +1464,177 @@
       },
       "PreCodeDraftBody": {
         "properties": {
+          "draft_action": {
+            "default": "save",
+            "pattern": "^(save|abandon)$",
+            "title": "Draft Action",
+            "type": "string"
+          },
+          "expected_candidate": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expected Candidate"
+          },
+          "mode": {
+            "pattern": "^(MANUAL|IMPORT|DEVPL_MOCK|LOCAL_MODEL|IE_D|IE_E)$",
+            "title": "Mode",
+            "type": "string"
+          },
           "content": {
+            "default": "",
             "maxLength": 1048576,
-            "minLength": 1,
             "title": "Content",
             "type": "string"
           },
-          "mode": {
-            "pattern": "^(MANUAL|IMPORT)$",
-            "title": "Mode",
+          "semantic_model": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Semantic Model"
+          },
+          "model": {
+            "default": "",
+            "maxLength": 100,
+            "title": "Model",
+            "type": "string"
+          },
+          "regenerate": {
+            "default": false,
+            "title": "Regenerate",
+            "type": "boolean"
+          },
+          "e_binding": {
+            "default": "",
+            "pattern": "^(|[0-9a-f]{64})$",
+            "title": "E Binding",
+            "type": "string"
+          },
+          "e_action": {
+            "default": "generate",
+            "pattern": "^(generate|review|configure|reconfigure|transfer|source_history|source_preview|source_activate|revoke_consent|jobs|cancel_job|review_uncertainty|inspect_history|new_cycle|reconcile_job|preview_history_rebind|confirm_history_rebind|resolve_discrepancy|authorize_unblind|plan_source_revalidation|export_result|request_role_authority|confirm_role_authority|reevaluate_same_raw)$",
+            "title": "E Action",
+            "type": "string"
+          },
+          "e_operation": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "E Operation"
+          },
+          "e_policy": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "E Policy"
+          },
+          "e_expected_sha256": {
+            "default": "",
+            "pattern": "^(|[0-9a-f]{64})$",
+            "title": "E Expected Sha256",
+            "type": "string"
+          },
+          "d_action": {
+            "default": "generate",
+            "pattern": "^(generate|cancel|recover|review_fixture|request_approval|approve_plan|apply_plan|freeze_plan|plan_successor)$",
+            "title": "D Action",
+            "type": "string"
+          },
+          "d_job_id": {
+            "default": "",
+            "pattern": "^(|job_[0-9a-f]{32})$",
+            "title": "D Job Id",
+            "type": "string"
+          },
+          "d_expected_revision": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "D Expected Revision"
+          },
+          "d_plan_hash": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "D Plan Hash"
+          },
+          "d_approval_id": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "D Approval Id"
+          },
+          "d_execution_id": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "D Execution Id"
+          },
+          "d_expected_sha256": {
+            "default": "",
+            "pattern": "^(|[0-9a-f]{64})$",
+            "title": "D Expected Sha256",
             "type": "string"
           }
         },
         "required": [
-          "mode",
-          "content"
+          "mode"
         ],
         "title": "PreCodeDraftBody",
         "type": "object"
@@ -2972,6 +3128,133 @@
         },
         "type": "object",
         "title": "PersistentSettingsBody"
+      },
+      "PilotBComparisonReviewBody": {
+        "properties": {
+          "stage": {
+            "type": "string",
+            "pattern": "^(vision|scope|requirements)$",
+            "title": "Stage"
+          },
+          "candidate_id": {
+            "type": "string",
+            "maxLength": 140,
+            "minLength": 6,
+            "title": "Candidate Id"
+          },
+          "classification": {
+            "type": "string",
+            "pattern": "^(EQUIVALENT|REDUCED|MODEL_REQUIRED)$",
+            "title": "Classification"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 20,
+            "title": "Reason"
+          },
+          "expected_input_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Expected Input Sha256"
+          }
+        },
+        "type": "object",
+        "required": [
+          "stage",
+          "candidate_id",
+          "classification",
+          "reason",
+          "expected_input_sha256"
+        ],
+        "title": "PilotBComparisonReviewBody"
+      },
+      "PilotBComparisonCandidateBody": {
+        "properties": {
+          "stage": {
+            "type": "string",
+            "pattern": "^(vision|scope|requirements)$",
+            "title": "Stage"
+          },
+          "route": {
+            "type": "string",
+            "pattern": "^(deterministic|local-model)$",
+            "title": "Route"
+          },
+          "model": {
+            "type": "string",
+            "maxLength": 100,
+            "title": "Model",
+            "default": ""
+          },
+          "execute": {
+            "type": "boolean",
+            "title": "Execute",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "stage",
+          "route"
+        ],
+        "title": "PilotBComparisonCandidateBody"
+      },
+      "ExternalCatalogueBody": {
+        "properties": {
+          "bundle": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Bundle"
+          },
+          "expected_revision": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Expected Revision"
+          },
+          "confirmed": {
+            "type": "boolean",
+            "title": "Confirmed",
+            "default": false
+          },
+          "expected_plan_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Plan Sha256"
+          }
+        },
+        "type": "object",
+        "required": [
+          "bundle",
+          "expected_revision"
+        ],
+        "title": "ExternalCatalogueBody"
+      },
+      "WorkspaceActivationBody": {
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+            "title": "Workspace Id"
+          },
+          "expected_epoch": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Expected Epoch"
+          }
+        },
+        "type": "object",
+        "required": [
+          "workspace_id",
+          "expected_epoch"
+        ],
+        "title": "WorkspaceActivationBody"
       }
     }
   },
@@ -12651,6 +12934,239 @@
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/project-entry/workspaces": {
+      "get": {
+        "tags": [
+          "project-entry"
+        ],
+        "summary": "Registered Workspaces",
+        "operationId": "registered_workspaces_api_v1_project_entry_workspaces_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/settings/model-gateway/external-catalogue": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "External Catalogue Status",
+        "operationId": "external_catalogue_status_api_v1_settings_model_gateway_external_catalogue_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "External Catalogue Register",
+        "operationId": "external_catalogue_register_api_v1_settings_model_gateway_external_catalogue_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExternalCatalogueBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/settings/pilot-b/comparison": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Pilot B Comparison Status",
+        "operationId": "pilot_b_comparison_status_api_v1_settings_pilot_b_comparison_get",
+        "parameters": [
+          {
+            "name": "stage",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "vision",
+              "title": "Stage"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/project-entry/workspaces/activate": {
+      "post": {
+        "tags": [
+          "project-entry"
+        ],
+        "summary": "Activate Workspace",
+        "operationId": "activate_workspace_api_v1_project_entry_workspaces_activate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkspaceActivationBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/settings/pilot-b/comparison/candidate": {
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Pilot B Comparison Candidate",
+        "operationId": "pilot_b_comparison_candidate_api_v1_settings_pilot_b_comparison_candidate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PilotBComparisonCandidateBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/settings/pilot-b/comparison/review": {
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Pilot B Comparison Review",
+        "operationId": "pilot_b_comparison_review_api_v1_settings_pilot_b_comparison_review_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PilotBComparisonReviewBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
               }
             }
           }

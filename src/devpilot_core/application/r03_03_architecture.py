@@ -221,12 +221,14 @@ def generate_local_architecture(root: Path, *, workspace_id: str, project_name: 
                 _sha(candidate.read_bytes()) != saved.get('candidate_sha256')):
             raise ValueError('R0303_PERSISTED_CANDIDATE_DRIFT')
         return {'content':candidate.read_text(encoding='utf-8'), 'provenance':saved['provenance']}
-    cfg = ProviderRegistry.load(root).get('ollama') if adapter is None else None
+    cfg = ProviderRegistry.load(root).local_authoring_config() if adapter is None else None
     if adapter is None:
         if cfg is None or cfg.external_api or cfg.requires_api_key or cfg.kind.value != 'local':
             raise ValueError('R0303_LOCAL_PROVIDER_REQUIRED')
         if not evaluate_loopback_endpoint(provider_id='ollama', endpoint=cfg.endpoint).ok:
             raise ValueError('R0303_EXTERNAL_EGRESS_DENY')
+        from devpilot_core.modeling.local_text_capability import require_text_capability
+        require_text_capability(root,cfg,model)
         adapter = OllamaAdapter(provider_config=cfg, timeout_seconds=240, max_response_bytes=65536)
     folder.mkdir(parents=True, exist_ok=True)
     lock = folder/f'{key}.lock'

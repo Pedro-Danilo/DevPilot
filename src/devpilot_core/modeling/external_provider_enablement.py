@@ -206,6 +206,62 @@ class ExternalProviderEnablementService:
             raise ValueError("external provider enablement policy must be an object")
         return payload
 
+    def authorize_authoring_e_staging(self, *, request, authorization, binding, token_plan=None, envelope_input_upper=None):
+        """Narrow product seam; never modifies generic enablement or fake gates.
+
+        The binding has already been validated against a live Owner session,
+        pinned act, active workspace and frozen input bytes by the runtime.
+        """
+        from devpilot_core.policy.authoring_budget import require
+        from devpilot_core.modeling.authoring_e import MODELS
+        from devpilot_core.modeling.model_router_v2 import ModelRouterV2, RoutingRuntimeState
+        from devpilot_core.modeling.contracts import ModelRoutingRequest
+        from devpilot_core.modeling.budget import TokenBudgetPolicy, BudgetScopeLimit, BUDGET_SCOPES
+        from devpilot_core.modeling.authoring_token_scope import effective_budget,route_failure,ERoutePreflightDenied
+        input_upper=request.upper() if envelope_input_upper is None else envelope_input_upper
+        require(type(input_upper) is int and input_upper>=request.upper(),'E_PREFLIGHT_ENVELOPE_INVALID')
+        p=self.policy.get('authoring_e_staging',{})
+        from devpilot_core.modeling.authoring_role_binding import resolved_route
+        selected=resolved_route(request.provider)
+        if selected:
+            require(p.get('enabled') is True and p.get('runtime_default') is False and p.get('workspace_owner_scope_enabled') is True,'E_PROVIDER_POLICY_DENIED')
+            import time
+            require(not selected.get('audit_only') and time.time()<selected['proof']['expires_at'],'E_ROLE_AUDIT_OR_EXPIRED_NO_DISPATCH')
+            proof=selected['proof'];authorization.check(request.role,request.provider)
+            require(request.role in selected['roles'] and (authorization.workspace in proof['workspace_ids'] or proof.get('all_owner_workspaces') is True) and authorization.data_class in proof['data_classes'] and request.output_cap<=selected['max_output_tokens'],'E_ROLE_AUTHORITY_SCOPE')
+            require(binding.get('schema')=='IE-E-WORKSPACE/2' and binding['external_http'] is True and binding['source_write'] is False,'E_ACT_DENIED')
+            state=self.store.load().get('providers',{}).get(selected['provider_id'],{})
+            require(not state.get('revoked',False) and os.environ.get('DEVPILOT_IE_E_KILL_SWITCH','0')!='1' and not (self.root.parent/'c'/'E_STOP').exists(),'E_PROVIDER_REVOKED')
+            cap=binding['cap_micro_usd']/1000000
+            # Both normal server budgets and the joint E reservation remain binding.
+            normal=TokenBudgetPolicy.load(self.root)
+            scoped,usage=effective_budget(self.root,binding,authorization,request,plan=token_plan,access_route_id=selected['access_route'],provider_id=selected['provider_id'],model_id=selected['model_id'],input_upper=input_upper)
+            route=ModelRouterV2(ModelCapabilityCatalog(self.root)).route(ModelRoutingRequest('ie-i01:'+request.role,('text_generation',),privacy_class='owner-authorized-workspace-staging',max_cost_usd=cap),runtime={selected['access_route']:RoutingRuntimeState(True,approval_required=True,approval_present=True,reason='explicit-model-role-authority')},budget_policy=scoped,budget_usage=usage,estimated_input_tokens=input_upper,estimated_output_tokens=request.output_cap,exact_access_route_id=selected['access_route'])
+            if not (route.route_status=='selected' and route.model_id==selected['model_id'] and route.provider_id==selected['provider_id'] and route.fallback_from_access_route_id is None):
+                raise ERoutePreflightDenied({'roles':[route_failure(request,route,scoped,usage)]})
+            return route.to_dict()
+        row=p.get('providers',{}).get(request.provider,{})
+        model,host,path,_,_=MODELS[request.provider]
+        require(p.get('enabled') is True and p.get('runtime_default') is False and
+                ((p.get('workspace_id')==authorization.workspace and p.get('data_class')==authorization.data_class) or (p.get('workspace_owner_scope_enabled') is True and binding.get('schema') in ('IE-E-WORKSPACE/1','IE-E-WORKSPACE/2') and binding.get('workspace_id')==authorization.workspace and authorization.data_class=='OWNER_AUTHORIZED_WORKSPACE_STAGING')) and
+                row.get('model')==model and row.get('endpoint')=='https://'+host+path and
+                request.role in row.get('roles',[]) and request.output_cap<=p.get('max_output_tokens',0), 'E_PROVIDER_POLICY_DENIED')
+        state=self.store.load().get('providers',{}).get(request.provider,{})
+        require(not state.get('revoked',False) and os.environ.get('DEVPILOT_IE_E_KILL_SWITCH','0')!='1' and not (self.root.parent/'c'/'E_STOP').exists(),'E_PROVIDER_REVOKED')
+        authorization.check(request.role,request.provider)
+        require(binding['external_http'] is True and binding['source_write'] is False and binding['cap_micro_usd']>0,'E_ACT_DENIED')
+        route_id=row['access_route']; cap=binding['cap_micro_usd']/1000000
+        if binding.get('schema') in ('IE-E-WORKSPACE/1','IE-E-WORKSPACE/2'):
+            normal=TokenBudgetPolicy.load(self.root)
+            policy,usage=effective_budget(self.root,binding,authorization,request,plan=token_plan,access_route_id=route_id,provider_id=request.provider,model_id=model,input_upper=input_upper)
+        else:
+            # Preserve the exact separately scoped historical staging contract.
+            policy=TokenBudgetPolicy({s:BudgetScopeLimit(1000000,cap) for s in BUDGET_SCOPES},policy_id='IE-I01-ECO-staging');usage={}
+        route=ModelRouterV2(ModelCapabilityCatalog(self.root)).route(ModelRoutingRequest('ie-i01:'+request.role,('text_generation',),privacy_class='owner-authorized-workspace-staging' if authorization.data_class=='OWNER_AUTHORIZED_WORKSPACE_STAGING' else 'owner-authorized-b-staging',max_cost_usd=cap),runtime={route_id:RoutingRuntimeState(True,approval_required=True,approval_present=True,reason='scoped-owner-act-no-probe')},budget_policy=policy,budget_usage=usage,estimated_input_tokens=input_upper,estimated_output_tokens=request.output_cap,exact_access_route_id=route_id)
+        if not (route.route_status=='selected' and route.model_id==model and route.provider_id==request.provider and route.access_route_id==route_id and route.fallback_from_access_route_id is None):
+            raise ERoutePreflightDenied({'roles':[route_failure(request,route,policy,usage)]})
+        return route.to_dict()
+
     def status(self) -> CommandResult:
         registry = ProviderRegistry.load(self.root, prefer_example=True)
         runtime = self.store.load()

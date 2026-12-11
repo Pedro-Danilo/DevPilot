@@ -171,7 +171,7 @@ class R0304LocalAuthoring:
         if adapter is not None:
             return adapter
         registry = ProviderRegistry.load(self.root)
-        cfg = registry.get("ollama")
+        cfg = registry.local_authoring_config()
         if (not registry.semantic_valid or cfg is None or cfg.external_api or
                 cfg.requires_api_key or cfg.kind.value != "local"):
             raise ValueError("R0304_LOCAL_PROVIDER_POLICY_INVALID")
@@ -194,6 +194,8 @@ class R0304LocalAuthoring:
         # A truncated list is not a reliable proof that a model is missing.
         if isinstance(models, list) and not truncated and model not in models:
             raise ValueError("R0304_MODEL_NOT_INSTALLED:" + model)
+        from devpilot_core.modeling.local_text_capability import require_text_capability
+        require_text_capability(self.root,cfg,model)
         return OllamaAdapter(provider_config=cfg, timeout_seconds=380, max_response_bytes=48000)
 
     def infer(self, *, workspace_id: str, kind: str, input_binding: dict[str, Any], prompt: str,

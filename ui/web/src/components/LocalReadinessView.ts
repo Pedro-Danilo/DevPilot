@@ -1,5 +1,7 @@
+import { localDiscoveryMessage, renderLocalDiscoveryConfig } from './LocalDiscoveryConfig';
+import type { DevPilotApiClient } from '../api/client';
 /** R02-02: readiness is informational; availability is not eligibility. */
-export function renderLocalReadiness(data: any, busy: boolean, notice: string): HTMLElement {
+export function renderLocalReadiness(data: any, busy: boolean, notice: string, client?: DevPilotApiClient): HTMLElement {
   const section = document.createElement('section');
   section.className = 'card'; section.dataset.devpilotUiContract = 'ui.local-model-readiness';
   const heading = document.createElement('h3'); heading.textContent = 'Modelos locales · comprobación de disponibilidad';
@@ -18,12 +20,12 @@ export function renderLocalReadiness(data: any, busy: boolean, notice: string): 
     const details = document.createElement('p');
     details.textContent = `SUPPORTED: ${provider.supported ? 'Sí' : 'No'} · CONFIGURED: ${provider.configured ? 'Sí' : 'No'} · HEALTHY: ${provider.healthy_state || 'NOT_TESTED'} · EVALUATED: ${provider.evaluated ? 'Sí' : 'NOT_TESTED'} · ELIGIBLE: ${provider.eligible ? 'Sí' : 'No'}`;
     const reason = document.createElement('p');reason.className = 'muted';reason.textContent = `Motivos: ${(provider.reasons || []).join(', ') || 'Sin observaciones'} · tareas: ${(provider.tasks || []).map((x: any) => x.task_type).join(', ')}`;
-    card.append(name, details, reason);section.append(card);
+    const diagnosis=document.createElement('p');diagnosis.textContent=localDiscoveryMessage(provider);card.append(name, details, reason, diagnosis);section.append(card);
   }
   const action = document.createElement('button');action.type = 'button';action.id='settings-probe-local-models';action.disabled=busy;
   action.textContent=busy?'Comprobando localhost…':'Comprobar proveedores locales (solo loopback)';
   const status=document.createElement('p');status.className='action-status';status.setAttribute('role','status');status.setAttribute('aria-live','polite');status.textContent=notice || 'No se hacen consultas de red al abrir Configuración. Esta comprobación no ejecuta modelos.';
-  section.append(action,status);
+  section.append(action,status);if(client)section.append(renderLocalDiscoveryConfig(client));
   return section;
 }
 

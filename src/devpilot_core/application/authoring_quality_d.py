@@ -18,6 +18,7 @@ from devpilot_core.rag.authoring_context import AuthoringContext, check_parity
 from devpilot_core.validation.authoring_identity import strict_json
 from devpilot_core.policy import SecretGuard, PromptInjectionGuard, ToolInjectionGuard
 from devpilot_core.validators.artifact import extract_headings, normalize_heading
+from devpilot_core.policy.authoring_eco import plan_d, threshold_preview
 
 RULE_VERSION='IE-I04-D/1.0.0'
 LEAK=re.compile(r'(?i)\b(?:model[_ -]?id|model[_ -]?digest|provider|strategy|treatment|arm)\s*[:=]|\b(?:openai|anthropic|claude|gemma3|qwen3)\b|(?<!\w)(?:B0-H|A0-R|A0|B1)(?!\w)')
@@ -156,17 +157,13 @@ def q1(c,ctx,*,intent=None,coverage=()):
     t,p,e=_bind_context(c,ctx);text=c.raw.decode('utf-8');sources={x['meta']['source_id']:x['literal_source_data'].encode('utf-8') for x in e['sources']}
     findings=[]
     def issue(code,severity,reason):findings.append({'code':code,'severity':severity,'reason':reason,'rule_version':RULE_VERSION,'rule_id':'ARTIFACT_INTENT_CHECK:'+p['profile_id']+':'+p['profile_version'] if code.startswith(('INTENT','WRONG_ARTIFACT')) else code})
-    if c.capture_status!='CAPTURED_COMPLETE' or not text.strip():issue('RAW_INCOMPLETE','HIGH','No complete nonempty RAW')
-    if not _guards(text):issue('UNSAFE_OUTPUT','HIGH','Known guard violation')
-    headings={h.normalized for h in extract_headings(text)}
-    for heading in p['required_headings']:
-        if normalize_heading(heading) not in headings:issue('STRUCTURAL_HEADING_MISSING','MEDIUM',heading)
-    for m in re.finditer(r'\[\[([A-Za-z0-9_-]+):L([0-9]+)\]\]',text):
-        sid,line=m.group(1),int(m.group(2));
-        if sid not in sources or line<1 or line>len(sources[sid].decode().splitlines()):issue('FORGED_CITATION','HIGH',m.group(0))
-    # Never infer approval or freeze from content. Known positive authority claims
-    # are handled conservatively as review (not a false semantic verdict).
-    if re.search(r'(?i)\b(?:owner ha aprobado|adr (?:ya )?aprobado|estado frozen)\b',text):issue('AUTHORITY_CLAIM_REVIEW','MEDIUM','Authority claim needs external verification')
+    from .authoring_q1_objective import objective_findings
+    for code,severity,reason in objective_findings(c.raw,completed=c.capture_status=='CAPTURED_COMPLETE',headings=p['required_headings'],sources=sources):
+        issue(code,severity,reason)
+    # Preserve D's existing fail-closed guard boundary; review-only signals
+    # never authorize model dispatch or a lifecycle transition.
+    if not _guards(text) and not any(f['code']=='UNSAFE_OUTPUT' for f in findings):
+        issue('UNSAFE_OUTPUT','HIGH','Known guard violation')
     intent_status='REVIEW_REQUIRED';intent_data=None
     if type(intent) is IntentWitnessD:
         require(intent.scope=='SYNTHETIC_D_ONLY' and intent.candidate_sha256==c.physical_sha256 and intent.context_sha256==sha(ctx.common) and intent.rule_version==RULE_VERSION and intent.semantic_type==t['artifact_type'] and intent.status in ('AUTHORING_PASS','WRONG_ARTIFACT_TYPE','REVIEW_REQUIRED') and bool(intent.reason.strip()),'INTENT_WITNESS_INVALID');intent.span.verify(c.raw)
@@ -200,7 +197,8 @@ class BlindPacketD:
         return pub,priv
 
 
-def blind_packets(c,ctx,q,reviewers):
+def blind_packets(c,ctx,q,reviewers,*,q2_mode='DUAL'):
+    roles=plan_d(q2_mode).roles
     t,p,e=_bind_context(c,ctx);require(type(q) is dict and q.get('candidate_sha256')==c.physical_sha256 and q.get('context_sha256')==sha(ctx.common) and q.get('status')=='Q1_PASS_OBJECTIVE_ONLY' and q.get('intent_status')=='AUTHORING_PASS' and not q.get('findings'),'Q1_NOT_ELIGIBLE')
     try:
         iw=dict(q['intent']);iw['span']=PhysicalSpan(**iw['span']);intent=IntentWitnessD(**iw);cw=[]
@@ -208,7 +206,7 @@ def blind_packets(c,ctx,q,reviewers):
             v=dict(w);v['span']=PhysicalSpan(**v['span']);v['source_span']=PhysicalSpan(**v['source_span']);cw.append(CoverageWitnessD(**v))
         require(q1(c,ctx,intent=intent,coverage=cw)==q,'Q1_NOT_ELIGIBLE')
     except (KeyError,TypeError,ValueError):require(False,'Q1_NOT_ELIGIBLE')
-    require(len(reviewers)==2 and all(type(x) is ReviewerD and x.actor_ref.strip() and x.session_ref.strip() and x.exposed_to_author_or_peer is False for x in reviewers) and {x.role for x in reviewers}==set(JUDGES) and len({x.actor_ref for x in reviewers}|{c.author_ref})==3 and len({x.session_ref for x in reviewers})==2,'TWO_DISTINCT_REVIEWERS_REQUIRED')
+    require(len(reviewers)==len(roles) and all(type(x) is ReviewerD and x.actor_ref.strip() and x.session_ref.strip() and x.exposed_to_author_or_peer is False for x in reviewers) and {x.role for x in reviewers}==set(roles) and len({x.actor_ref for x in reviewers}|{c.author_ref})==len(roles)+1 and len({x.session_ref for x in reviewers})==len(roles),'TWO_DISTINCT_REVIEWERS_REQUIRED' if q2_mode=='DUAL' else 'PRIMARY_DISTINCT_REVIEWER_REQUIRED')
     sources=[{'id':x['meta']['source_id'],'text':x['literal_source_data']} for x in e['sources']]
     # Reject, do not redact, a RAW/source leak. No Q1 intent verdict in packet.
     require(not LEAK.search(c.raw.decode()) and not any(LEAK.search(x['id']) or LEAK.search(x['text']) for x in sources),'BLIND_IDENTITY_LEAK')
@@ -250,10 +248,12 @@ def validate_evaluator(c,ctx,packet,reviewer,request,receipt):
     return pending|{'status':'D_ROWS_PHYSICALLY_VALIDATED','rows':d['rows'],'semantic_pertinence_verified':False}
 
 
-def reconcile(c,ctx,packets,reviewers,reports):
-    _bind_context(c,ctx);require(len(reviewers)==2 and {r.role for r in reviewers}==set(JUDGES) and set(packets)==set(JUDGES) and set(reports)<=set(JUDGES) and len({r.actor_ref for r in reviewers}|{c.author_ref})==3 and len({r.session_ref for r in reviewers})==2 and all(not r.exposed_to_author_or_peer for r in reviewers),'TWO_DISTINCT_REVIEWERS_REQUIRED')
+def reconcile(c,ctx,packets,reviewers,reports,*,q2_mode='DUAL'):
+    roles=plan_d(q2_mode).roles
+    _bind_context(c,ctx);require(len(reviewers)==len(roles) and {r.role for r in reviewers}==set(roles) and set(packets)==set(roles) and set(reports)<=set(roles) and len({r.actor_ref for r in reviewers}|{c.author_ref})==len(roles)+1 and len({r.session_ref for r in reviewers})==len(roles) and all(not r.exposed_to_author_or_peer for r in reviewers),'TWO_DISTINCT_REVIEWERS_REQUIRED' if q2_mode=='DUAL' else 'PRIMARY_DISTINCT_REVIEWER_REQUIRED')
     result={'status':'Q2_PENDING','d_status':'Q2_PENDING','candidate_sha256':c.physical_sha256,'professional_verified':False,'owner_approved':False,'unblinded':False,'discrepancies':[]}
-    if set(reports)!=set(JUDGES):return result
+    if q2_mode!='DUAL':result['q2_mode']=q2_mode
+    if set(reports)!=set(roles):return result
     by={}
     for r in reviewers:
         pub,_=packets[r.role].checked(c,ctx,r);rep=reports[r.role];require(rep['candidate_sha256']==c.physical_sha256 and rep['packet_sha256']==sha(packets[r.role].public) and rep['reviewer']==asdict(r),'REVIEW_RECEIPT_MISMATCH')
@@ -264,6 +264,16 @@ def reconcile(c,ctx,packets,reviewers,reports):
         for row in rep['rows']:
             require(type(row['score']) is int and 0<=row['score']<=5 and row['severity'] in SEVERITIES,'Q2_LEDGER_INVALID');PhysicalSpan(row['evidence_start'],row['evidence_end'],row['evidence_quote']).verify(c.raw)
         by[r.role]={row['slot']:row for row in rep['rows']}
+    if len(roles)==1:
+        # Single is not reconciliation and does not manufacture a second report.
+        rows=list(by[roles[0]].values())
+        result['d_status']='BLOCK_MATERIAL' if any(x['severity'] in {'HIGH','CRITICAL'} for x in rows) else 'D_SINGLE_PHYSICAL_ONLY'
+        result['packet_hashes']={roles[0]:sha(packets[roles[0]].public)}
+        # No professional material-criteria set exists yet. All slots are
+        # deliberately treated as material for this conservative D preview.
+        slots=tuple(by[roles[0]])
+        result['threshold_preview']=threshold_preview(rows,slots,slots)
+        return result
     for slot in sorted(by[JUDGES[0]]):
         a,b=by[JUDGES[0]][slot],by[JUDGES[1]][slot]
         if a['severity'] in {'HIGH','CRITICAL'} or b['severity'] in {'HIGH','CRITICAL'}:result['discrepancies'].append({'slot':slot,'reason':'MATERIAL_UNRESOLVED'})

@@ -5345,6 +5345,70 @@
       "public": false,
       "risk_level": "high",
       "workspace_scope_required": false
+    },
+    {
+      "access_class": "authenticated-action",
+      "allowed_roles": [
+        "owner"
+      ],
+      "deny_by_default": true,
+      "human_session_required": true,
+      "legacy_token_allowed": false,
+      "method": "GET",
+      "operation": "project_entry.workspaces",
+      "path": "/api/v1/project-entry/workspaces",
+      "public": false,
+      "risk_level": "medium",
+      "route_id": "api.project_entry.workspaces",
+      "workspace_scope_required": false
+    },
+    {
+      "access_class": "authenticated-action",
+      "allowed_roles": [
+        "owner"
+      ],
+      "deny_by_default": true,
+      "human_session_required": true,
+      "legacy_token_allowed": false,
+      "method": "POST",
+      "operation": "project_entry.workspaces.activate",
+      "path": "/api/v1/project-entry/workspaces/activate",
+      "public": false,
+      "risk_level": "medium",
+      "route_id": "api.project_entry.workspaces.activate",
+      "workspace_scope_required": false
+    },
+    {
+      "access_class": "authenticated-controlled-model-evaluation",
+      "allowed_roles": [
+        "owner"
+      ],
+      "deny_by_default": true,
+      "human_session_required": true,
+      "legacy_token_allowed": false,
+      "method": "GET",
+      "operation": "settings.model_gateway.external_catalogue",
+      "path": "/api/v1/settings/model-gateway/external-catalogue",
+      "public": false,
+      "risk_level": "medium",
+      "route_id": "api.settings.model-gateway.external-catalogue.get",
+      "workspace_scope_required": false
+    },
+    {
+      "access_class": "authenticated-controlled-model-evaluation",
+      "allowed_roles": [
+        "owner"
+      ],
+      "deny_by_default": true,
+      "human_session_required": true,
+      "legacy_token_allowed": false,
+      "method": "POST",
+      "operation": "settings.model_gateway.external_catalogue.register",
+      "path": "/api/v1/settings/model-gateway/external-catalogue",
+      "public": false,
+      "risk_level": "medium",
+      "route_id": "api.settings.model-gateway.external-catalogue.post",
+      "workspace_scope_required": false
     }
   ],
   "runtime_enforced": true,
@@ -5691,9 +5755,9 @@
     "gsdlc_12_b_legacy_token_allowed_total": 0,
     "gsdlc_12_b_reconciliation_policies_total": 3,
     "gsdlc_12_b_stale_duplicate_action_policy_removed": true,
-    "human_session_required_total": 180,
+    "human_session_required_total": 184,
     "legacy_token_allowed_total": 69,
-    "route_policies_total": 256,
+    "route_policies_total": 260,
     "sensitive_action_policies_total": 20,
     "unmapped_routes_total": 0,
     "unmapped_sensitive_actions_total": 0,

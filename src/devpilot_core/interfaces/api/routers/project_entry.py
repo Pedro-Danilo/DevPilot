@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
@@ -14,6 +14,64 @@ from ..models import dispatch_application_request
 from ..response_mapping import command_result_to_api_response
 
 router = APIRouter(tags=["project-entry"])
+
+
+class WorkspaceActivationBody(BaseModel):
+    workspace_id: str = Field(pattern=r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$')
+    expected_epoch: int = Field(ge=0)
+
+
+def _registered_workspaces(request: Request, service: ApplicationService):
+    import json
+    from devpilot_core.workspace.runtime_project_context import RUNTIME_REGISTRY_REL
+    principal=getattr(request.state,'authenticated_principal',None)
+    if principal is None:raise HTTPException(401,'Authenticated human session required')
+    path=service.root/RUNTIME_REGISTRY_REL
+    payload=json.loads(path.read_text(encoding='utf-8-sig')) if path.is_file() else {'epoch':0,'workspaces':[]}
+    return principal,payload
+
+
+@router.get('/api/v1/project-entry/workspaces')
+def registered_workspaces(request:Request,service:ApplicationService=Depends(get_application_service)):
+    principal,payload=_registered_workspaces(request,service)
+    rows=[{'workspace_id':r['workspace_id'],'name':r.get('name',r['workspace_id'])}
+          for r in payload['workspaces'] if r.get('workspace_id') in principal.workspace_scopes]
+    return {'ok':True,'data':{'epoch':payload.get('epoch',0),'active_workspace_id':payload.get('active_workspace_id'),
+        'workspaces':rows,'mode':'single-active-serialized','reauthentication_after_activation':True}}
+
+
+@router.post('/api/v1/project-entry/workspaces/activate')
+def activate_workspace(request:Request,body:WorkspaceActivationBody,service:ApplicationService=Depends(get_application_service)):
+    import os
+    from devpilot_core.workspace.runtime_project_context import activate_project_runtime_context
+    from devpilot_core.guided_sdlc.registry_binding import WorkspaceRegistryBindingResolver
+    from devpilot_core.policy import configured_external_workspace_roots
+    from devpilot_core.application import authoring_runtime_e as runtime
+    principal,payload=_registered_workspaces(request,service)
+    if 'owner' not in service.rbac.canonical_roles(principal) or body.workspace_id not in principal.workspace_scopes:
+        raise HTTPException(403,'WORKSPACE_AUTHORITY_DENIED')
+    if body.expected_epoch!=payload.get('epoch',0):raise HTTPException(409,'WORKSPACE_EPOCH_STALE')
+    if os.environ.get('DEVPILOT_UI_WORKSPACE_REGISTRY_PATH','').strip():raise HTTPException(409,'WORKSPACE_OPERATOR_REGISTRY_LOCKED')
+    resolver=WorkspaceRegistryBindingResolver(service.root,registry_path='outputs/runtime/active_workspace_registry.json')
+    try:binding=resolver.resolve(body.workspace_id)
+    except RuntimeError:raise HTTPException(403,'WORKSPACE_REGISTRATION_DENIED') from None
+    if not runtime._LOCK.acquire(blocking=False):raise HTTPException(409,'E_CYCLE_RUNNING: termina o concilia el trabajo desde Pre-code')
+    try:
+        result=activate_project_runtime_context(service.root,binding.root,allowed_roots=configured_external_workspace_roots())
+    finally:runtime._LOCK.release()
+    from .auth import _set_session_cookies
+    from devpilot_core.identity.auth_models import SESSION_COOKIE_NAME,CSRF_HEADER_NAME
+    if result['status']=='NOOP':return {'ok':True,'data':{**result,'reauthentication_required':False,'message':'El proyecto ya estaba activo; contexto y sesión conservados.'}}
+    # The original identity and scope were authorized before switching. Rotate
+    # that same session with the existing auth service; never expand its scope.
+    try:
+        issue=request.app.state.auth_service.rotate(token=request.cookies.get(SESSION_COOKIE_NAME,''),csrf_token=request.headers.get(CSRF_HEADER_NAME,''))
+        if issue.context.principal.actor_id!=principal.actor_id or body.workspace_id not in issue.context.principal.workspace_scopes:raise ValueError('authority changed')
+        response=JSONResponse({'ok':True,'data':{**result,'reauthentication_required':False,'session_rotated':True,'message':'Proyecto activo y sesión renovada; no se reinició la API.'}})
+        _set_session_cookies(response,request,issue.token,issue.csrf_token)
+        return response
+    except (ValueError,RuntimeError):
+        return JSONResponse({'ok':True,'data':{**result,'reauthentication_required':True,'login_url':'/login?reason=required&return=%2Fpre-code','message':'El contexto cambió; vuelve a autenticar tu identidad.'}})
 
 
 class ProjectEntryPlanningBody(BaseModel):
@@ -160,4 +218,8 @@ def project_entry_execute(
         fault_stage=body.fault_stage,
         timeout_seconds=body.timeout_seconds,
     )
+    if result.ok:
+        context=service.ui_workspace_context.resolve()
+        if context.valid and context.active_workspace_id:
+            request.app.state.auth_service.reconcile_active_workspace_scope(context.active_workspace_id)
     return _json(*command_result_to_api_response(result, operation="project_entry.execute"))

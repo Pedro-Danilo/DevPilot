@@ -1,3 +1,6 @@
+import { renderSafeMarkdown } from '../components/DocumentViewer';
+import { localDiscoveryMessage, renderLocalDiscoveryConfig } from '../components/LocalDiscoveryConfig';
+import { renderAuthoringPolicy } from './AuthoringPolicyView';
 import { armApprovalCenterArtifactReviewHandoff, DevPilotApiClient, DevPilotApiError } from '../api/client';
 import type { AuthSessionContext, DevPilotApplicationResponse, PreCodeSemanticModel, PreCodeSemanticItem, PreCodeWizardProjection, PreCodeWizardStage, TechnologyDecisionProjection } from '../api/types';
 import { renderCriticalPathGuidance, renderTechnicalDisclosure } from '../components/CriticalPathGuidance';
@@ -11,9 +14,20 @@ export function renderPreCodeWizardView(tokenProvider: () => string | null, sess
   const title=document.createElement('div'); title.className='panel pre-code-wizard__intro';
   const h=document.createElement('h2'); h.textContent='Pre-code guiado';
   const p=document.createElement('p'); p.textContent='Completa Product Vision → Scope → Requirements → Architecture → Security → Test Strategy → Traceability. DevPilot conserva orden, validación, approval, apply y freeze server-side.';
-  title.append(h,p); host.append(title);
+  title.append(p); host.append(title);
   const body=document.createElement('div'); body.className='pre-code-wizard__body'; host.append(body);
   const client=()=>new DevPilotApiClient({token:tokenProvider()});
+  const chooser=document.createElement('section');chooser.className='panel';title.append(chooser);
+  void client().registeredWorkspaces().then(r=>{
+    const label=document.createElement('label');label.textContent='Proyecto activo (un contexto a la vez): ';
+    const select=document.createElement('select');select.setAttribute('aria-label','Proyecto activo');
+    for(const row of r.data.workspaces){const o=document.createElement('option');o.value=row.workspace_id;o.textContent=row.name;select.append(o);}
+    select.value=r.data.active_workspace_id??'';
+    const activate=document.createElement('button');activate.textContent='Activar proyecto';
+    const note=document.createElement('p');note.setAttribute('role','status');
+    activate.onclick=async()=>{if(editorDirty()&&!window.confirm('Hay edición sin guardar. ¿Descartarla y cambiar de proyecto?'))return;activate.disabled=true;try{const outcome=await client().activateWorkspace(select.value,r.data.epoch);if(outcome.data.reauthentication_required){window.location.assign('/login?reason=required&return=%2Fpre-code');return;}window.location.reload();}catch(e){note.textContent=errorText(e);activate.disabled=false;}};
+    select.disabled=activate.disabled=host.dataset.authoringRunning==='true';label.append(select);chooser.append(label,activate,note);
+  }).catch(()=>{chooser.textContent='La selección de proyecto requiere una sesión Owner y proyectos registrados dentro de su alcance.';});
   void load();
 
   async function ensureLiveHumanSession(feedback: HTMLElement): Promise<boolean> {
@@ -66,62 +80,19 @@ export function renderPreCodeWizardView(tokenProvider: () => string | null, sess
     }
   }
 
+  const selectedModes=new Map<string,string>();
+  let editorDirty=()=>false;
+  function origin(stage:PreCodeWizardStage){return (stage.derivation as {schema?:string}|null)?.schema==='IE-E-TRANSFER/1'?'IE_E':stage.mode??'';}
+  function modeKey(p:PreCodeWizardProjection,s:PreCodeWizardStage){return `pre-code-mode:${p.workspace_id}:${s.stage_id}:${s.status==='MISSING'?'MISSING':s.candidate_revision??s.content_sha256}`;}
+  function chosen(key:string){try{return selectedModes.get(key)??sessionStorage.getItem(key)??undefined;}catch{return selectedModes.get(key);}}
+  function selectMode(key:string,value:string){selectedModes.set(key,value);try{sessionStorage.setItem(key,value);}catch{/* local selection only */}}
+  function modeOptions(select:HTMLSelectElement,stage:PreCodeWizardStage){for(const value of stage.allowed_modes as string[]){const o=document.createElement('option');o.value=value;o.textContent=value==='DEVPL_MOCK'?'Mock determinístico · diagnóstico sin API':value==='MANUAL'?'Manual':value==='IE_E'?'Modelo externo · autoría y calidad':value==='LOCAL_MODEL'?'Modelo local · asistente de redacción':'Importar archivo local';select.append(o);}}
+
   function render(preCode: PreCodeWizardProjection, message?: string): void {
     body.replaceChildren();
+    host.dataset.authoringRunning=String(preCode.authoring_e?.status==='E_CYCLE_RUNNING');
+    for(const c of chooser.querySelectorAll<HTMLButtonElement|HTMLSelectElement>('button,select'))c.disabled=host.dataset.authoringRunning==='true';
     delete host.dataset.dVertical;
-    const d=preCode.authoring_d;
-    if(d?.enabled){
-      const panel=document.createElement('section');panel.className='panel';panel.dataset.authoringD='true';
-      host.dataset.dVertical='true';
-      const heading=document.createElement('h3');heading.textContent='Product Vision — motor común de autoría D/mock';
-      const status=document.createElement('p');status.dataset.authoringDStatus=d.status;status.textContent=`Estado: ${d.status}. Resultado técnico, no calidad profesional ni aprobación.`;
-      const next=document.createElement('p');next.textContent=d.next_action;panel.append(heading,status,next);
-      if(d.job){const id=document.createElement('p');id.textContent=`Job ${d.job.job_id} · revisión ${d.job.revision} · correlación ${d.job.correlation_id} · RAW SHA-256 ${d.job.raw_sha256??'pendiente'}`;panel.append(id);}
-      if(d.raw!==null){const raw=document.createElement('pre');raw.dataset.authoringDRaw='true';raw.className='authoring-d-raw';raw.textContent=d.raw;panel.append(raw);}
-      if(d.review_d){
-        const review=document.createElement('section');review.dataset.authoringDReview='true';
-        const title=document.createElement('h4');title.textContent='Revisión técnica del candidato (solo lectura)';
-        const state=document.createElement('p');state.textContent=`${d.review_d.status} · Q1: ${d.review_d.q1_status} · Q2: ${d.review_d.q2_status}`;
-        const identity=document.createElement('p');identity.className='authoring-d-raw';identity.textContent=`Candidato ${d.review_d.candidate_id??'no verificado'} · RAW ${d.review_d.raw_sha256??'no verificado'}`;
-        const guard=document.createElement('p');guard.textContent='El RAW original no tiene aprobación, aplicación ni congelación. La revisión sintética del hijo sigue un flujo separado. Q2 profesional pendiente.';
-        review.append(title,state,identity,guard);
-        const findings=document.createElement('ul');for(const f of d.review_d.findings){const item=document.createElement('li');item.textContent=`${f.severity} · ${f.code}: ${f.reason}`;findings.append(item);}
-        review.append(findings);panel.append(review);
-      }
-      const feedback=document.createElement('p');feedback.setAttribute('role','status');
-      const run=async(action:'generate'|'cancel'|'recover')=>{
-        if(!await ensureLiveHumanSession(feedback))return;
-        for(const b of panel.querySelectorAll('button'))b.disabled=true;
-        try{const result=await client().preCodeDraft('product-vision',{mode:'IE_D',content:'',d_action:action,...(action!=='generate'&&d.job?{d_job_id:d.job.job_id,d_expected_revision:d.job.revision}:{})});if(!result.ok)throw new Error(result.message);await load();}
-        catch(error){await renderGovernedError(feedback,error);refresh.disabled=false;}
-      };
-      if(d.allowed_actions.includes('generate'))panel.append(button('Generar Product Vision — motor común D',()=>run('generate')));
-      if(d.allowed_actions.includes('cancel')&&d.job)panel.append(button('Solicitar cancelación',()=>run('cancel')));
-      if(d.allowed_actions.includes('recover')&&d.job)panel.append(button('Recuperar estado sin repetir intento',()=>run('recover')));
-      const lifecycle=d.lifecycle_d;
-      if(lifecycle && d.job){
-        const l=document.createElement('section');l.dataset.authoringDLifecycle='true';
-        const title=document.createElement('h4');title.textContent='Ciclo de vida sintético D (no calidad profesional)';
-        const status=document.createElement('p');status.textContent=`Estado documental: ${lifecycle.status} · Q1 ${lifecycle.q1_status??'pendiente'} · Q2 ${lifecycle.q2_status??'pendiente'} · D ${lifecycle.q2_d_status??'pendiente'}`;l.append(title,status);
-        const detail=document.createElement('p');detail.className='authoring-d-raw';detail.textContent=`Revisión ${lifecycle.review_id??'-'} · candidato ${lifecycle.candidate_sha256??lifecycle.fixture_sha256} · plan ${lifecycle.plan_hash??'-'} · aprobación ${lifecycle.approval_id??'-'} (${lifecycle.approval_status??'-'}) · ejecución ${lifecycle.execution_id??'-'} · FROZEN ${lifecycle.frozen_sha256??'-'}`;l.append(detail);
-        if(lifecycle.recovery){const recovery=document.createElement('p');recovery.className='notice notice--block';recovery.textContent=`Recuperación: ${lifecycle.recovery.observation} · ${lifecycle.recovery.execution_id??'sin ejecución confirmada'}. No repetir ni congelar; conservar recibos.`;l.append(recovery);}
-        if(lifecycle.status==='FROZEN'){const note=document.createElement('p');note.textContent='FROZEN es el estado autoritativo del servidor; el frontmatter conserva los bytes aprobados. El estado global del proyecto no equivale al de este documento.';l.append(note);}
-        if(lifecycle.plan_expires_at || lifecycle.approval_expires_at){const ttl=document.createElement('p');ttl.textContent=`Vigencia UTC plan: ${lifecycle.plan_expires_at??'-'} · aprobación: ${lifecycle.approval_expires_at??'-'}`;l.append(ttl);}
-        const text=lifecycle.fixture_text??lifecycle.candidate_text;
-        if(text){const pre=document.createElement('pre');pre.className='authoring-d-raw';pre.textContent=text;l.append(pre);}
-        if(lifecycle.diff){const diff=document.createElement('pre');diff.className='authoring-d-raw';diff.textContent=typeof lifecycle.diff==='string'?lifecycle.diff:lifecycle.diff.content??'';l.append(diff);}
-        if(lifecycle.successor){const p=document.createElement('pre');p.className='authoring-d-raw';p.textContent=JSON.stringify(lifecycle.successor,null,2);l.append(p);}
-        const actions=[['review_fixture','Aceptar revisión sintética D y validar'],['request_approval','Solicitar aprobación del plan exacto'],['approve_plan','Aprobar plan exacto de staging'],['apply_plan','Aplicar documento aprobado'],['freeze_plan','Congelar hash aplicado'],['plan_successor','Proponer sucesor y revalidación']] as const;
-        for(const [action,label] of actions){if(!lifecycle.allowed_actions.includes(action))continue;l.append(button(label,async()=>{
-          if(!await ensureLiveHumanSession(feedback))return;
-          for(const b of panel.querySelectorAll('button'))b.disabled=true;
-          try{const r=await client().preCodeDraft('product-vision',{mode:'IE_D',content:'',d_action:action,d_job_id:d.job!.job_id,d_expected_revision:d.job!.revision,d_expected_sha256:lifecycle.fixture_sha256,d_plan_hash:lifecycle.plan_hash,d_approval_id:lifecycle.approval_id,d_execution_id:lifecycle.execution_id});if(!r.ok)throw new Error(r.message);await load();}
-          catch(error){await renderGovernedError(feedback,error);refresh.disabled=false;}
-        }));}
-        panel.append(l);
-      }
-      const refresh=button('Consultar estado persistido',()=>load());panel.append(refresh,feedback);body.append(panel);return;
-    }
     const partial=(preCode as PreCodeWizardProjection & {segmented_progress?:{completed:number;total:number;model:string;status:string}}).segmented_progress;
     const summary=document.createElement('section'); summary.className='panel pre-code-wizard__summary'; summary.dataset.status=preCode.status;
     const currentStage=preCode.stages.find((row)=>row.stage_id===preCode.current_stage_id);
@@ -130,6 +101,8 @@ export function renderPreCodeWizardView(tokenProvider: () => string | null, sess
     const technical=renderTechnicalDisclosure('Ver readiness y controles técnicos',`Estado: ${preCode.status} · Readiness estricta: ${preCode.readiness.status} · MIASI: ${preCode.miasi.status} · gate ${preCode.miasi.gate_status} · riesgo ${preCode.miasi.risk_level}.`);
     technical.classList.add('pre-code-wizard__technical');
     summary.append(sh,sp,technical);
+    const successors=preCode.stages.filter(s=>s.relative_path.includes('/successors/'));
+    if(successors.length){const versions=document.createElement('details');versions.dataset.successorPointers='true';const label=document.createElement('summary');label.textContent='Versiones documentales vigentes';const list=document.createElement('ul');for(const s of successors){const item=document.createElement('li');item.textContent=`${s.label} · sucesor ${s.status} · ${s.relative_path}`;list.append(item);}versions.append(label,list);summary.append(versions);}
     if(partial && partial.status==='IN_PROGRESS'){
       const progress=document.createElement('p');progress.className='notice notice--info';progress.dataset.preCodeSegmentProgress='true';
       const artifact=currentStage?.stage_id==='architecture'?'Architecture':'Requirements';
@@ -146,7 +119,7 @@ export function renderPreCodeWizardView(tokenProvider: () => string | null, sess
       progress.textContent='Architecture C04 conserva diez unidades completadas y un DRAFT original inmutable. C05 exige revisar y corregir su semántica; no se reejecutará el modelo para reemplazarlo automáticamente.';
       summary.append(progress);
     }
-    if(message){ const m=document.createElement('p'); m.className='notice notice--pass'; m.textContent=message; summary.append(m); }
+    if(message){ const m=document.createElement('p'); m.className='notice notice--'+(message.startsWith('Configuración guardada')&&preCode.authoring_e?.status!=='READY_E'?'block':'pass'); m.setAttribute('role','status'); m.textContent=message; summary.append(m); }
     const currentStatus=currentStage?.status ?? 'UNKNOWN';
     const sevenFrozen=preCode.readiness.mandatory_stages_frozen===preCode.readiness.mandatory_stages_total;
     const atC03Boundary=!currentStage && sevenFrozen && preCode.status!=='PRE_CODE_READY';
@@ -165,7 +138,7 @@ export function renderPreCodeWizardView(tokenProvider: () => string | null, sess
       eyebrow:'Pre-code · 7 etapas',
       title:currentStage ? `Etapa ${currentStage.order}: ${currentStage.label}` : preCode.status==='PRE_CODE_READY' ? 'Pre-code listo' : 'Boundary C-03 · MIASI/readiness',
       summary:atC03Boundary ? 'Los siete documentos ya están FROZEN. MIPSoftware sigue siendo el estándar transversal; este perfil Pre-code acredita su slice gobernado y MIASI/readiness decide si puede avanzar a Planning, sin afirmar que todas las fases del registry MIPSoftware global hayan sido ejecutadas.' : 'Cada etapa conserva la misma secuencia gobernada: draft → validar/diff → approval → apply → freeze.',
-      steps:preCode.stages.map((row)=>({label:row.label,state:row.status==='FROZEN'?'done':row.stage_id===preCode.current_stage_id?'current':'upcoming'})),
+      steps:[],
       nextAction,
       blocker:preCode.readiness.status==='PASS' ? 'Sin blocker de readiness para este milestone.' : atC03Boundary ? 'MIASI debe quedar evaluado y el gate debe PASS antes de declarar PRE_CODE_READY.' : 'La etapa actual debe completar sus gates antes de avanzar.',
       approvalEffect:'El approval autoriza únicamente el plan/diff actual; no salta validación ni freeze.',
@@ -255,11 +228,108 @@ export function renderPreCodeWizardView(tokenProvider: () => string | null, sess
     }
     if(stage.stage_id==='architecture') return;
     const editor=stageEditor(stage,preCode);
+    if(stage.upstream_revalidation_required){
+      const stale=document.createElement('section');stale.className='panel';stale.dataset.sourceRevalidation='true';const note=document.createElement('p');note.textContent='Una fuente cambió. El documento FROZEN anterior se conserva; prepara un sucesor antes de continuar.';const output=document.createElement('p');output.setAttribute('role','status');
+      const prepare=button('Revisar lote de sucesores afectados',async()=>{try{const r=await client().authoringOperation('plan_source_revalidation',{preview:true});const plan=r.data.operation_result as {batch_sha256:string;plan:{stages:string[]}};output.textContent=`Orden de regeneración: ${plan.plan.stages.join(' → ')}. Generación determinística, sin inferencias; cada documento requiere revisión, aprobación, aplicación y freeze.`;const confirm=button('Confirmar lote y preparar siguiente sucesor',async()=>{if(!await ensureLiveHumanSession(output))return;confirm.disabled=true;try{await client().authoringOperation('plan_source_revalidation',{confirmed:true,batch_sha256:plan.batch_sha256});await load();}catch(error){await renderGovernedError(output,error);confirm.disabled=false;}});stale.append(confirm);}catch(error){await renderGovernedError(output,error);}});stale.append(note,prepare,output);body.append(stale);
+    }
     if(preCode.advisor){
-      body.append(foldPreCodeSection('Rutas para esta etapa',renderPreCodeActionGuide(stage,preCode,editor),'actions',false));
+
     }
     body.append(editor);
   }
+
+  function externalCandidate(preCode: PreCodeWizardProjection): HTMLElement {
+      const e=preCode.authoring_e!;
+      const usd=(n:number|undefined)=>n===undefined?'pendiente de configurar':`USD ${(n/1000000).toFixed(4)}`;
+      const panel=document.createElement('section');panel.className='panel';panel.dataset.authoringE='true';
+      const heading=document.createElement('h3');heading.textContent='Modelo externo · Product Vision';
+      const state=document.createElement('p');state.textContent=`${e.status==='READY_E'?'READY_E: configuración guardada y todas las etapas compatibles.':e.status==='E_PREFLIGHT_BLOCK'?'Configuración guardada · generación bloqueada (E_PREFLIGHT_BLOCK).':e.status==='DRAFT_OCCUPIED'?'Etapa ocupada: E pendiente de abandono explícito del borrador anterior.':e.status==='EXPIRED'?'Consentimiento vencido: se conserva la configuración; requiere confirmación explícita antes de cualquier nuevo envío.':e.status==='CONSENT_REVOKED'?'Consentimiento revocado: no se permite nuevo envío.':e.status} · ${e.mode} · ${e.initial_candidates} candidato inicial`;
+      state.dataset.authoringEState='true';state.className='notice notice--'+(e.status==='READY_E'?'pass':e.status==='E_PREFLIGHT_BLOCK'?'block':'info');state.setAttribute('role',e.status==='E_PREFLIGHT_BLOCK'?'alert':'status');
+      const modelLabel=(id:string)=>id?(e.configuration_options?.models.find(m=>m.id===id)?.display_name??id):'Identidad anterior no verificable';
+      const roles=document.createElement('p');roles.textContent=`Autor: ${modelLabel(e.author)} · Evaluador: ${modelLabel(e.evaluator)}`;
+      const budget=document.createElement('p');budget.textContent=`Estimación base (autor + evaluación): ${usd(e.base_estimate_micro_usd)} · techo técnico máximo: ${usd(e.reserve_micro_usd)}. Saldo del proveedor desconocido. Los cargos parciales pueden existir; no se consulta al proveedor.`;
+      const sourceSummary=document.createElement('p');sourceSummary.dataset.sourceSummary='true';sourceSummary.textContent=`Fuentes requeridas: ${e.source_resolution?.required??e.source_ids?.length??((e.confirmed_sources?.length??0)+(e.required_sources?.length??0))}. Verificadas: ${e.confirmed_sources?.length??'pendiente de lectura'}. Pendientes: ${e.source_resolution?.pending??e.required_sources?.length??'por comprobar'}. ${e.source_resolution?.reason??'Su lectura no renueva consentimiento ni permite envíos.'}`;
+
+      const next=document.createElement('p');const explanations:Record<string,string>={E_MATERIAL_AUTHORITY_NOT_PRESENT:'Falta autoridad material limitada para este proyecto. Guardar la configuración no la concede; revisa el estado efectivo en Model Gateway / Settings.',E_REINFORCED_REVIEW_REQUIRED:'Este caso requiere revisión reforzada por riesgo o incertidumbre. No se autoriza aceptación ordinaria SINGLE ni se exige contratar otro modelo desde este flujo.'};next.textContent=(e.status==='E_PREFLIGHT_BLOCK'?'No generes todavía. Revisa las causas por rol y consulta el estado persistido después de resolverlas. Guardar no equivale a READY_E; no repitas el guardado si el acto vigente sigue válido. ':'')+(explanations[e.next_action]??e.next_action);
+      panel.append(heading,state,roles,budget,sourceSummary,next);
+      const preflight=(e as typeof e & {preflight_report?:{roles:Array<{role:string;allowed:boolean;stage:string;reason:string;budget?:{scope:string;kind:string;estimated:number;limit:number}}>;all_stages_compatible?:boolean}}).preflight_report;
+      if(preflight?.roles?.length){
+        const diagnostic=document.createElement('div');diagnostic.dataset.authoringEPreflight='true';diagnostic.className='notice notice--'+(preflight.all_stages_compatible?'info':'block');
+        diagnostic.setAttribute('role',preflight.all_stages_compatible?'status':'alert');
+        const label=document.createElement('p');label.textContent=preflight.all_stages_compatible?'Preflight: todas las etapas compatibles, sin inferencias.':'Preflight bloqueado: no se permite generar. Causas verificadas por etapa:';
+        const table=document.createElement('table');table.style.width='100%';table.style.overflowWrap='anywhere';const header=table.insertRow();
+        for(const title of ['Rol','Etapa / razón','Scope','Estimación / límite']){const th=document.createElement('th');th.textContent=title;header.append(th);}
+        for(const r of preflight.roles){const row=table.insertRow();const b=r.budget;for(const value of [r.role,`${r.stage} · ${r.allowed?'compatible':r.reason}`,b?.scope??'—',b?`${b.kind==='USD'?'USD ':''}${b.estimated} / ${b.limit}${b.kind==='tokens'?' tokens':''}`:'—'])row.insertCell().textContent=value;}
+        diagnostic.append(label,table);panel.append(diagnostic);
+      }
+      const live=e as typeof e & {historical_authority_verified?:boolean;authority_pin_drift?:string[]};
+      if(live.historical_authority_verified===false){const diagnosis=document.createElement('p');diagnosis.dataset.authorityDiagnosis='true';diagnosis.textContent=`Acto histórico no verificado. Pins que requieren revinculación: ${(live.authority_pin_drift??[]).join(', ')||'sin discrepancia de pins; consulta diagnóstico de autoridad'}. Las fuentes vigentes se consultan con la autoridad actual. Reconfirmar crea un sucesor sólo si la sesión Owner y las guardas lo permiten; no renueva autoridad material.`;panel.append(diagnosis);}
+      if(e.status==='DRAFT_OCCUPIED')return panel;
+      const feedback=document.createElement('p');feedback.setAttribute('role','status');feedback.setAttribute('aria-live','polite');
+      const actions=document.createElement('div');actions.className='ae-actions';let dirty=false,busy=false;let generate:HTMLButtonElement|undefined;
+      const lock=(changed=true)=>{dirty=changed;if(generate)generate.disabled=dirty||busy;feedback.textContent=dirty?'Hay cambios sin guardar o consentimiento revocado. Guarda la política o consulta el estado persistido antes de generar.':'Se mantiene la política persistida. Puedes continuar con sus permisos vigentes.';};
+      if(e.configuration_options||e.binding_sha256){
+        const successor=e.allowed_actions.includes('new_cycle');const form=renderAuthoringPolicy(successor?{...e,consent:{effective:false,historically_confirmed:true,revoked:e.consent?.revoked??false,expired:false,new_confirmation_required:true}}:e,async policy=>{if(busy||!await ensureLiveHumanSession(feedback))throw new Error('Sesión no disponible');busy=true;try{const r=successor?await client().authoringOperation('new_cycle',{policy,expected_binding:e.binding_sha256,confirmed:true,reason:'Nuevo candidato explícitamente confirmado desde el wizard, sin reutilizar calidad anterior.'}):await client().preCodeDraft('product-vision',{mode:'IE_E',content:'',e_action:e.allowed_actions.includes('reconfigure')?'reconfigure':'configure',e_binding:e.allowed_actions.includes('reconfigure')?e.binding_sha256:undefined,e_policy:policy});if(!r.ok)throw new Error(r.message);const saved=(r.data as {authoring_e?:{status?:string;next_action?:string}}).authoring_e;await load(saved?.status==='READY_E'?'Configuración guardada: READY_E. Consentimiento vigente y preflight satisfecho; no se ejecutaron inferencias.':`Configuración guardada; preflight pendiente: ${saved?.next_action??saved?.status??'consulta el estado persistido'}. No generar hasta resolverlo.`);}catch(error){lock(true);setFeedback(feedback,'block','Guardado sin confirmar. Conserva la selección y consulta el estado persistido antes de guardar o generar. Si la sesión venció, vuelve a iniciar sesión y consulta primero.');throw error;}finally{busy=false;}},lock,false);
+        if(!successor&&(e.configuration_read_only||!e.allowed_actions.some(a=>['configure','reconfigure'].includes(a)))){for(const control of form.querySelectorAll<HTMLInputElement|HTMLButtonElement|HTMLTextAreaElement|HTMLSelectElement>('input,button,textarea,select'))control.disabled=true;}if(successor){const next=document.createElement('details');const label=document.createElement('summary');label.textContent='Preparar un nuevo candidato con calidad propia';next.append(label,form);panel.append(next);}else panel.append(form);
+      }
+      if(e.allowed_actions.includes('generate')&&e.binding_sha256){
+        generate=button(e.status==='READY_RESULT_REBUILD_NO_EGRESS'?'Reconstruir resultado desde recibos (sin inferencias)':e.status==='READY_Q2_RESUME_NO_AUTHOR'?'Continuar etapas pendientes (sin regenerar AUTHOR)':'Revisar y generar',async()=>{
+          if(!window.confirm(`Confirmar este ciclo SINGLE: un autor y un evaluador; máximo ${e.refinement?4:2} llamadas. Techo técnico estimado ${usd(e.reserve_micro_usd)}. Saldo del proveedor desconocido. ¿Continuar?`))return;
+          if(dirty||busy||!generate)return;busy=true;generate.disabled=true;host.dataset.authoringRunning='true';for(const c of host.querySelectorAll<HTMLInputElement|HTMLButtonElement|HTMLSelectElement|HTMLTextAreaElement>('input,button,select,textarea')){if(c.textContent!=='Consultar estado persistido')c.disabled=true;}for(const f of panel.querySelectorAll('form fieldset')) (f as HTMLFieldSetElement).disabled=true;
+          if(!await ensureLiveHumanSession(feedback)){busy=false;generate.disabled=true;return;}
+          feedback.textContent='Ciclo autorizado en curso. No reenvíes; puedes consultar el estado persistido.';
+          try{const r=await client().preCodeDraft('product-vision',{mode:'IE_E',content:'',e_binding:e.binding_sha256});if(!r.ok)throw new Error(r.message);await load();}
+          catch(error){await renderGovernedError(feedback,error);feedback.append(document.createTextNode(' Consulta el estado antes de cualquier nueva acción.'));}
+        });actions.append(generate);
+      }
+      panel.append(actions);
+      const reevaluation=e.same_raw_evaluation;
+      if(reevaluation){
+        const note=document.createElement('p');note.dataset.sameRawEvaluation='true';note.textContent=`Reevaluación del mismo RAW: ${reevaluation.status}. ${reevaluation.reason}${reevaluation.additional_cost_upper_micro_usd===undefined?'':` Costo adicional máximo: ${usd(reevaluation.additional_cost_upper_micro_usd)}.`}`;panel.append(note);
+        if(reevaluation.allowed&&e.allowed_actions.includes('reevaluate_same_raw')){
+          const evaluate=button(reevaluation.status==='REBUILD_NO_EGRESS'?'Recuperar dictamen desde recibo (sin inferencias)':'Reevaluar una vez el mismo RAW con evidencia v2',async()=>{
+            if(busy||!reevaluation.decision_sha256||!e.binding_sha256)return;
+            if(!window.confirm(`Una evaluación integral adicional por Claude Sonnet 5.5. Mismo RAW; sin AUTHOR ni REFINER. Costo adicional máximo ${usd(reevaluation.additional_cost_upper_micro_usd)}. No se garantiza PASS. ¿Confirmar?`))return;
+            busy=true;for(const c of host.querySelectorAll<HTMLInputElement|HTMLButtonElement|HTMLSelectElement|HTMLTextAreaElement>('input,button,select,textarea'))if(c.textContent!=='Consultar estado persistido')c.disabled=true;
+            if(!await ensureLiveHumanSession(feedback))return;
+            try{const r=await client().authoringOperation('reevaluate_same_raw',{confirmed:true,expected_binding:e.binding_sha256,decision_sha256:reevaluation.decision_sha256,raw_sha256:(e.result?.fidelity as {raw_sha256?:string})?.raw_sha256},e.binding_sha256);if(!r.ok)throw new Error(r.message);await load();}catch(error){await renderGovernedError(feedback,error);feedback.append(document.createTextNode(' Consulta el estado persistido; no repitas el envío.'));}
+          });panel.append(evaluate);
+        }
+      }
+      if(e.result){
+        const raw=document.createElement('pre');raw.className='authoring-d-raw';raw.dataset.authoringERaw='true';raw.textContent=String(e.result.child??e.result.raw??'');
+        const disclosure=(label:string,child:HTMLElement)=>{const d=document.createElement('details');const summary=document.createElement('summary');summary.textContent=label;d.append(summary,child);panel.append(d);return d;};
+        const q2=(e.result.child_q2??e.result.q2) as {rows?:{slot:string;score:number;severity:string;finding:string;reason:string;quote:string}[]}|undefined;
+        const q1=(e.result.child_q1??e.result.q1) as {eligible_for_q2?:boolean;findings?:unknown[]}|undefined;
+        const adjudication=(e.result.child_adjudication??e.result.adjudication) as {thresholds_satisfied?:boolean;reasons?:string[]}|undefined;
+        const overview=document.createElement('p');const rows=q2?.rows??[];overview.textContent=`Q1: ${q1?.eligible_for_q2?'Admisible a Q2':'No acreditado'} · Q2: ${rows.length?(rows.reduce((sum,r)=>sum+r.score,0)/rows.length).toFixed(2)+'/5':'Pendiente'} · Adjudicación: ${adjudication?.thresholds_satisfied?'Umbrales satisfechos':'Pendiente / revisar'}`;panel.append(overview);
+        if(e.result.historical_evaluation){const prior=e.result.historical_evaluation as {q2?:{rows?:{score:number}[]};cost_micro_usd?:number};const r=prior.q2?.rows??[];const p=document.createElement('p');p.dataset.historicalEvaluation='true';p.textContent=`Evaluación original conservada: ${r.length?(r.reduce((s,v)=>s+v.score,0)/r.length).toFixed(2)+'/5':'consultar JSON'}. Costo histórico ${usd(prior.cost_micro_usd)}. El dictamen adicional se muestra arriba y requiere revisión nueva; no se elige la nota mayor.`;panel.append(p);const history=document.createElement('pre');history.textContent=JSON.stringify(e.result.historical_evaluation,null,2);disclosure('Evaluación histórica intacta',history);}
+        const spending=e.result.budget as {attempts?:Array<{cost_micro_usd?:number;status?:string}>;held_or_settled_micro_usd?:number}|undefined;
+        if(spending){const cost=document.createElement('p');cost.dataset.authoringECost='true';const amounts=(spending.attempts??[]).filter(a=>a.status==='SETTLED'&&typeof a.cost_micro_usd==='number');cost.textContent=`Costo registrado del ciclo en recibos: ${amounts.length?'USD '+(amounts.reduce((sum,a)=>sum+(a.cost_micro_usd??0),0)/1e6).toFixed(6):'pendiente de conciliación'}. Total retenido o cargado en ledger: ${spending.held_or_settled_micro_usd===undefined?'no disponible':'USD '+(spending.held_or_settled_micro_usd/1e6).toFixed(6)}. Saldo externo desconocido; consulta Detalle económico para los importes por intento.`;panel.append(cost);}
+        const table=document.createElement('table');const header=table.insertRow();for(const name of ['Criterio','Nota','Severidad','Hallazgo / fundamento']){const th=document.createElement('th');th.textContent=name;header.append(th);}for(const r of rows){const tr=table.insertRow();for(const v of [r.slot,String(r.score),r.severity,r.finding||r.reason])tr.insertCell().textContent=v;}
+        const documentView=document.createElement('article');documentView.className='document-viewer__content';documentView.dataset.authoringEDocument='true';renderSafeMarkdown(documentView,raw.textContent??'');
+        const identity=document.createElement('p');identity.dataset.authoringECandidateIdentity='true';identity.textContent=`${e.result.child?'Candidato refinado · evaluación propia':'Candidato original'} · SHA-256 ${(e.result.fidelity as {raw_sha256?:string}|undefined)?.raw_sha256??'no acreditado'}. ${e.allowed_actions.includes('transfer')?'Puedes crear el DRAFT gobernado y continuar con validación, approval, apply y freeze.':'Conserva el candidato y consulta sus hallazgos. Crear DRAFT requiere umbrales satisfechos y permiso del servidor.'}`;panel.append(identity,documentView);
+        disclosure('Documento RAW (texto literal)',raw);disclosure('Calidad y hallazgos',table).open=true;
+        if(!adjudication?.thresholds_satisfied){const reasons=document.createElement('p');reasons.dataset.authoringEQualityReasons='true';reasons.textContent='Umbral de media: 4.0/5; se mantienen las demás guardas ECO. Criterios insuficientes: '+rows.filter(r=>r.score<4||r.severity!=='NONE').map(r=>r.slot+': '+r.score+'/5 ('+r.severity+')').join('; ')+'. Razones: '+(adjudication?.reasons??[]).join(', ')+'. '+e.next_action;panel.append(reasons);}
+        const review=document.createElement('pre');review.className='authoring-d-raw';review.dataset.authoringEReview='true';review.textContent=JSON.stringify({status:e.result.status,q1,q2,adjudication,fidelity:e.result.fidelity,budget:e.result.budget,delta:e.result.delta},null,2);disclosure('Evidencia técnica (Expert)',review);
+        const download=button('Exportar resultado JSON',async()=>{try{const response=await client().authoringOperation('export_result');if(!response.ok)throw new Error(response.message);const bytes=new TextEncoder().encode(JSON.stringify(response.data.operation_result,null,2));const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))).map(x=>x.toString(16).padStart(2,'0')).join('');const blob=new Blob([bytes],{type:'application/json'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='devpilot-authoring-result.json';a.click();feedback.textContent='SHA-256 de los bytes descargados: '+hash;setTimeout(()=>URL.revokeObjectURL(url),1000);}catch(error){await renderGovernedError(feedback,error);}});panel.append(download);
+      }
+      if(e.result&&e.allowed_actions.includes('review')&&e.binding_sha256){
+        const confirmReview=button('Registrar revisión del candidato (sin aprobar)',async()=>{
+          const f=e.result?.fidelity as {raw_sha256?:string}|undefined;
+          if(!f?.raw_sha256||!await ensureLiveHumanSession(feedback))return;
+          confirmReview.disabled=true;
+          try{const r=await client().preCodeDraft('product-vision',{mode:'IE_E',content:'',e_binding:e.binding_sha256,e_action:'review',e_expected_sha256:f.raw_sha256,e_operation:{expected_result_sha256:e.result_sha256}});if(!r.ok)throw new Error(r.message);await load();}catch(error){await renderGovernedError(feedback,error);}
+        });panel.append(confirmReview);
+      }
+      if(e.result&&e.allowed_actions.includes('transfer')&&e.binding_sha256){
+        const move=button('Crear DRAFT gobernado: RAW intacto + metadatos (sin aprobar)',async()=>{const f=e.result?.fidelity as {raw_sha256?:string}|undefined;if(!f?.raw_sha256||!await ensureLiveHumanSession(feedback))return;move.disabled=true;try{const r=await client().preCodeDraft('product-vision',{mode:'IE_E',content:'',e_binding:e.binding_sha256,e_action:'transfer',e_expected_sha256:f.raw_sha256});if(!r.ok)throw new Error(r.message);await load();}catch(error){await renderGovernedError(feedback,error);move.disabled=false;}});panel.append(move);
+      }
+      if(e.owner_review){const p=document.createElement('p');p.textContent='Revisión registrada; no implica aprobación ni escritura documental.';panel.append(p);}
+      if(e.budget){const d=document.createElement('details');const t=document.createElement('summary');t.textContent='Detalle económico';const b=document.createElement('pre');b.className='authoring-d-raw';b.textContent=JSON.stringify(e.budget,null,2);d.append(t,b);panel.append(d);}
+      if(e.budget||e.status.includes('RECONCILIATION')||e.status.includes('CANCELLED')){const jobs=document.createElement('a');jobs.href='/recovery?authoring=jobs';jobs.textContent='Revisar trabajo, cancelación y conciliación en Recovery';actions.append(jobs);}
+      actions.append(button('Consultar estado persistido',()=>load()));panel.append(feedback);return panel;
+    }
 
   function foldPreCodeSection(title: string, content: HTMLElement, name: string, expanded: boolean): HTMLElement {
     // Reuse the already designed accordion-card surface. The state is local to
@@ -423,14 +493,40 @@ export function renderPreCodeWizardView(tokenProvider: () => string | null, sess
     const path=document.createElement('p'); path.className='muted'; path.textContent=`Destino gobernado: ${stage.relative_path} · Estado ${stage.status}`;
     section.append(heading,path);
     const feedback=document.createElement('div'); feedback.dataset.preCodeStageFeedback='true'; feedback.setAttribute('role','status'); feedback.setAttribute('aria-live','polite'); section.append(feedback);
-    const inbox=preCode.semantic_model && stage.status!=='MISSING' ? semanticDecisionInbox(preCode.semantic_model,stage.stage_id) : null;
+    if(stage.stage_id==='product-vision'&&preCode.authoring_e?.status==='E_CYCLE_RUNNING'){section.append(externalCandidate(preCode));editorDirty=()=>false;return section;}
+    const activeOrigin=origin(stage),key=modeKey(preCode,stage);
+    const requested=chosen(key)??(activeOrigin||'MANUAL');
+    const effectiveMode=(stage.allowed_modes as string[]).includes(requested)?requested:'MANUAL';
+    const occupied=stage.status!=='MISSING';
+    if(occupied&&effectiveMode!==activeOrigin&&['DRAFT','FINDINGS'].includes(stage.status)){
+      const label=document.createElement('label');label.textContent='Modo de autoría';const select=document.createElement('select');select.setAttribute('aria-label','Modo de autoría');modeOptions(select,stage);select.value=effectiveMode;
+      select.onchange=()=>{selectMode(key,select.value);section.replaceWith(stageEditor(stage,preCode,canonicalSurface));};label.append(select);section.append(label);
+      const previous=document.createElement('section');previous.dataset.priorCandidate='true';previous.className='notice notice--info';
+      const note=document.createElement('p');note.textContent=`Borrador anterior: ${activeOrigin} · ${stage.status}. El selector no cambia su origen ni sus bytes. Continúa con él o abandónalo antes de crear otro candidato; no se enviará ninguna solicitud al modelo.`;
+      previous.append(note,button('Continuar con el borrador anterior',async()=>{selectMode(key,activeOrigin);section.replaceWith(stageEditor(stage,preCode,canonicalSurface));}));
+      previous.append(button('Abandonar borrador y elegir otro modo',async()=>{
+        if(!window.confirm('Se archivarán el borrador exacto, su procedencia y decisiones históricas. No se publica ni se elimina fuente; los recibos y costos permanecen. ¿Confirmar abandono?'))return;
+        try{const registered=await client().registeredWorkspaces();const expected={workspace_id:preCode.workspace_id,stage_id:stage.stage_id,content_sha256:stage.content_sha256,revision:stage.candidate_revision,epoch:registered.data.epoch,confirmed:true,reason:'Abandono explícito del candidato para elegir otra modalidad desde Pre-code.'};
+          const result=await client().preCodeDraft(stage.stage_id,{mode:'MANUAL',content:'',draft_action:'abandon',expected_candidate:expected});if(!result.ok)throw new Error(result.message);
+          selectMode(`pre-code-mode:${preCode.workspace_id}:${stage.stage_id}:MISSING`,effectiveMode);await load('Borrador archivado. La misma etapa está lista para otro candidato.');
+        }catch(error){await renderGovernedError(feedback,error);}
+      }));section.append(previous);
+      if(effectiveMode==='IE_E'&&preCode.authoring_e){const e=preCode.authoring_e;section.append(externalCandidate({...preCode,authoring_e:{...e,status:'DRAFT_OCCUPIED',next_action:'Continúa con el borrador anterior o abandónalo explícitamente antes de generar con E. Se conservan la configuración, los recibos y los costos.',configuration_read_only:true,allowed_actions:[]}}));}
+      editorDirty=()=>false;return section;
+    }
+    const inbox=preCode.semantic_model && activeOrigin==='DEVPL_MOCK' && effectiveMode==='DEVPL_MOCK' && stage.status!=='MISSING' ? semanticDecisionInbox(preCode.semantic_model,stage.stage_id) : null;
 
     if(!canonicalSurface && ['MISSING','DRAFT','FINDINGS'].includes(stage.status)){
       const form=document.createElement('div'); form.className='pre-code-stage__editor';
       const modeLabel=document.createElement('label'); modeLabel.textContent='Modo de autoría';
       const mode=document.createElement('select'); mode.dataset.preCodeAuthoringMode='true'; mode.setAttribute('aria-label','Modo de autoría');
-      for(const value of stage.allowed_modes as string[]){ const option=document.createElement('option'); option.value=value; option.textContent=value==='DEVPL_MOCK'?(stage.order>=4?'DevPilot · Diseño local + RAG / sin API':'DevPilot · Mock local / sin API'):value==='MANUAL'?'Manual':value==='LOCAL_MODEL'?'Modelo local · asistente de redacción':'Importar archivo local'; mode.append(option); }
-      if(stage.mode && stage.allowed_modes.includes(stage.mode)) mode.value=stage.mode;
+      modeOptions(mode,stage);mode.value=effectiveMode;
+      let cleanFields:Array<[HTMLInputElement|HTMLTextAreaElement|HTMLSelectElement,string|boolean]>=[];
+      const isDirty=()=>cleanFields.some(([n,value])=>n instanceof HTMLInputElement&&n.type==='checkbox'?n.checked!==value:n.value!==value);
+      mode.addEventListener('change',event=>{event.stopImmediatePropagation();const wanted=mode.value;
+        if(isDirty()&&!window.confirm('Hay edición sin guardar. ¿Descartarla y cambiar de modalidad?')){mode.value=effectiveMode;return;}
+        selectMode(key,wanted);editorDirty=()=>false;section.replaceWith(stageEditor(stage,preCode,canonicalSurface));
+      });
       // R02-07/COR192: the dropdown is populated through existing Owner-gated
       // local readiness. Never accept an arbitrary model name or remote endpoint.
       const modelLabel=document.createElement('label'); modelLabel.textContent='Modelo Ollama instalado';modelLabel.htmlFor=`pre-code-model-${stage.stage_id}`;
@@ -441,12 +537,12 @@ export function renderPreCodeWizardView(tokenProvider: () => string | null, sess
       modelInput.style.minWidth='min(100%, 19rem)';modelInput.style.flex='1 1 19rem';reloadModels.className='button-link';
       modelControls.append(modelInput,reloadModels);
       const modelPanel=document.createElement('div');modelPanel.append(modelLabel,modelControls,modelNotice);modelPanel.hidden=mode.value!=='LOCAL_MODEL';
-      let modelProbeBusy=false;
+      let modelProbeBusy=false;let localGenerationEnabled=false;
       const setModelOptions=(models:string[], selected?:string)=>{
         modelInput.replaceChildren();const choice=document.createElement('option');choice.value='';choice.textContent='Selecciona un modelo instalado';modelInput.append(choice);
         for(const name of models){const option=document.createElement('option');option.value=name;option.textContent=name;modelInput.append(option);}
         modelInput.value=(selected&&models.includes(selected))?selected:(models.length===1?models[0]:'');
-        save.disabled=!correlationOK || draftBusy || (mode.value==='LOCAL_MODEL' && stage.status==='MISSING' && !modelInput.value);
+        save.disabled=!correlationOK || draftBusy || (mode.value==='LOCAL_MODEL' && stage.status==='MISSING' && (!modelInput.value||!localGenerationEnabled));
       };
       async function loadInstalledModels():Promise<void>{
         if(modelProbeBusy)return;modelProbeBusy=true;reloadModels.disabled=true;modelInput.disabled=true;
@@ -455,17 +551,20 @@ export function renderPreCodeWizardView(tokenProvider: () => string | null, sess
         try{
           const reply=await client().probeLocalModelReadiness();
           if(!reply.ok)throw new Error(formatFindings(reply));
-          const providers=(reply.data as {providers?:Array<{provider_id?:string;healthy?:boolean;models?:string[]}>}).providers??[];
+          const providers=(reply.data as {providers?:any[]}).providers??[];
           const ollama=providers.find((item)=>item.provider_id==='ollama');
-          const names=ollama?.healthy===true?(ollama.models??[]).filter((s)=>/^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,99}$/.test(s)).slice(0,32):[];
-          setModelOptions([...new Set(names)],previous||String((stage.derivation as {model?:string}|null)?.model??''));
-          modelNotice.textContent=names.length?`PASS: ${names.length} modelo(s) disponible(s) en Ollama. Selecciona uno antes de generar.`:'BLOCK: Ollama no responde o no se encontraron modelos instalados. No se ejecutó inferencia.';
-          reloadModels.hidden=names.length>0;
+          const names=ollama?.healthy===true?(ollama.generation_models??ollama.models??[]).filter((s)=>/^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,99}$/.test(s)).slice(0,32):[];
+          localGenerationEnabled=ollama?.document_authoring_allowed===true;
+          setModelOptions([...new Set<string>(names)],previous||String((stage.derivation as {model?:string}|null)?.model??''));
+          if(!previous)for(const entry of cleanFields)if(entry[0]===modelInput)entry[1]=modelInput.value;
+          modelNotice.textContent=localDiscoveryMessage(ollama);
+          reloadModels.hidden=false;
         }catch(error){setModelOptions([]);reloadModels.hidden=false;modelNotice.textContent='BLOCK: '+(error instanceof Error?error.message:'No fue posible consultar Ollama.');}
         finally{modelProbeBusy=false;reloadModels.disabled=false;modelInput.disabled=false;}
       }
-      modelInput.addEventListener('change',()=>{save.disabled=!correlationOK || draftBusy || (mode.value==='LOCAL_MODEL' && stage.status==='MISSING' && !modelInput.value);});
+      modelInput.addEventListener('change',()=>{save.disabled=!correlationOK || draftBusy || (mode.value==='LOCAL_MODEL' && stage.status==='MISSING' && (!modelInput.value||!localGenerationEnabled));});
 
+      modelPanel.append(renderLocalDiscoveryConfig(client()));
       const textLabel=document.createElement('label'); textLabel.htmlFor=`pre-code-${stage.stage_id}`; textLabel.textContent='Propuesta del artefacto';
       const textarea=document.createElement('textarea'); textarea.dataset.preCodeAuthoringContent='true'; textarea.id=`pre-code-${stage.stage_id}`; textarea.rows=20; textarea.spellcheck=false; textarea.value=stage.draft_content??'';
       // Correlate the editor with the server-authoritative candidate receipt.
@@ -595,7 +694,7 @@ export function renderPreCodeWizardView(tokenProvider: () => string | null, sess
         throw new Error('BLOCK: se agotó el límite de Architecture sin recibir un DRAFT; conservar evidencia.');
       }
       function setDraftBusy(value:boolean,inference=false):void{
-        draftBusy=value; save.disabled=!correlationOK || value || Boolean(inbox) || (mode.value==='LOCAL_MODEL'&&stage.status==='MISSING'&&!modelInput.value);
+        draftBusy=value; save.disabled=!correlationOK || value || Boolean(inbox) || (mode.value==='LOCAL_MODEL'&&stage.status==='MISSING'&&(!modelInput.value||!localGenerationEnabled));
         alternative.disabled=value || !modelInput.value;
         // A server-side review must never race with an unfinished inference or save.
         review.disabled=value || !correlationOK || stage.status==='MISSING' || Boolean(inbox);
@@ -612,7 +711,7 @@ export function renderPreCodeWizardView(tokenProvider: () => string | null, sess
         if(!await ensureLiveHumanSession(feedback)){setDraftBusy(false);return;}
         try{
           const devpilot=mode.value==='DEVPL_MOCK';
-          if(mode.value==='LOCAL_MODEL'&&stage.status==='MISSING'&&!modelInput.value){setFeedback(feedback,'block','Selecciona un modelo Ollama instalado antes de generar.');return;}
+          if(mode.value==='LOCAL_MODEL'&&stage.status==='MISSING'&&(!modelInput.value||!localGenerationEnabled)){setFeedback(feedback,'block','Selecciona un modelo Ollama instalado antes de generar.');return;}
           if(mode.value==='LOCAL_MODEL'&&stage.status==='MISSING'&&stage.stage_id==='architecture'){
             await runArchitectureSequence(modelInput.value.trim());return;
           }
@@ -626,7 +725,7 @@ export function renderPreCodeWizardView(tokenProvider: () => string | null, sess
       });
       const alternative=button('Crear alternativa mejorada con modelo local',async()=>{
         if(draftBusy)return;
-        if(!modelInput.value){setFeedback(feedback,'block','Selecciona un modelo instalado.');return;}
+        if((!modelInput.value||!localGenerationEnabled)){setFeedback(feedback,'block','Selecciona un modelo instalado.');return;}
         if(textarea.value!==String(stage.draft_content??'')){
           setFeedback(feedback,'block','Hay cambios sin guardar en el Markdown. Guarda la revisión humana antes de generar una alternativa.');return;
         }
@@ -653,15 +752,14 @@ export function renderPreCodeWizardView(tokenProvider: () => string | null, sess
       alternative.hidden=!(mode.value==='LOCAL_MODEL'&&stage.status==='DRAFT'&&['product-vision','scope','requirements','architecture'].includes(stage.stage_id));
       if(!correlationOK){alternative.disabled=true;save.disabled=true;}
       setModelOptions([]);
-      const updateSaveLabel=()=>{alternative.hidden=!(mode.value==='LOCAL_MODEL'&&stage.status==='DRAFT'&&['product-vision','scope','requirements','architecture'].includes(stage.stage_id));modelPanel.hidden=mode.value!=='LOCAL_MODEL';file.hidden=mode.value!=='IMPORT';fileLabel.hidden=file.hidden;textarea.placeholder=mode.value==='DEVPL_MOCK'?(stage.status==='MISSING'?'Pulsa “Generar propuesta con DevPilot”. DevPilot mostrará primero el DRAFT completo.':'Revisa y edita directamente la propuesta completa si lo necesitas.'):'Escribe o pega aquí el contenido del artefacto. No incluyas secretos.';save.textContent=mode.value==='DEVPL_MOCK'?(stage.status==='MISSING'?'Generar propuesta con DevPilot':'Guardar revisión del Owner'):mode.value==='LOCAL_MODEL'&&stage.status==='MISSING'?'Generar DRAFT con modelo local':'Guardar DRAFT';save.disabled=!correlationOK || (mode.value==='LOCAL_MODEL'&&stage.status==='MISSING'&&!modelInput.value);if(!correlationOK)alternative.disabled=true;};
-      mode.addEventListener('change',()=>{updateSaveLabel();if(mode.value==='LOCAL_MODEL')void loadInstalledModels();});
-      if(mode.value==='LOCAL_MODEL')void loadInstalledModels();
+      const updateSaveLabel=()=>{alternative.hidden=!(mode.value==='LOCAL_MODEL'&&stage.status==='DRAFT'&&['product-vision','scope','requirements','architecture'].includes(stage.stage_id));modelPanel.hidden=mode.value!=='LOCAL_MODEL';file.hidden=mode.value!=='IMPORT';fileLabel.hidden=file.hidden;textarea.placeholder=mode.value==='DEVPL_MOCK'?(stage.status==='MISSING'?'Pulsa “Generar propuesta con DevPilot”. DevPilot mostrará primero el DRAFT completo.':'Revisa y edita directamente la propuesta completa si lo necesitas.'):'Escribe o pega aquí el contenido del artefacto. No incluyas secretos.';save.textContent=mode.value==='DEVPL_MOCK'?(stage.status==='MISSING'?'Generar propuesta con DevPilot':'Guardar revisión del Owner'):mode.value==='LOCAL_MODEL'&&stage.status==='MISSING'?'Generar DRAFT con modelo local':'Guardar DRAFT';save.disabled=!correlationOK || (mode.value==='LOCAL_MODEL'&&stage.status==='MISSING'&&(!modelInput.value||!localGenerationEnabled));if(!correlationOK)alternative.disabled=true;};
+      mode.addEventListener('change',()=>{updateSaveLabel();});
       file.addEventListener('change',async()=>{ const selected=file.files?.[0]; if(selected) textarea.value=await selected.text(); });
       const review=button('Validar y preparar diff',async()=>{
         if(draftBusy){setFeedback(feedback,'block','Espera a que termine la generación o el guardado antes de validar.');return;}
         if(!correlationOK){setFeedback(feedback,'block','El editor no coincide con el recibo de candidato. No se solicitó revisión.');return;}
         setFeedback(feedback,'loading','Ejecutando validadores y plan inmutable…');
-        if(!await ensureLiveHumanSession(feedback)) return; try{ const r=await client().preCodeReview(stage.stage_id); if(!r.ok){ setFeedback(feedback,'block',formatFindings(r)); return; } await load('Validación PASS; plan/diff inmutable listo para approval.'); }catch(e){await renderGovernedError(feedback,e);}
+        if(!await ensureLiveHumanSession(feedback)) return; try{ const r=await client().preCodeReview(stage.stage_id,{workspace_id:preCode.workspace_id,content_sha256:stage.content_sha256,revision:stage.candidate_revision}); if(!r.ok){ setFeedback(feedback,'block',formatFindings(r)); return; } await load('Validación PASS; plan/diff inmutable listo para approval.'); }catch(e){await renderGovernedError(feedback,e);}
       });
       review.disabled=!correlationOK || stage.status==='MISSING' || Boolean(inbox);
       if(inbox) review.title='Resuelve y guarda las decisiones pendientes antes de validar el DRAFT.';
@@ -685,12 +783,24 @@ export function renderPreCodeWizardView(tokenProvider: () => string | null, sess
       const c01SemanticStage=stage.order<=3;
       regenerate.hidden=!(c01SemanticStage && stage.status==='DRAFT' && mode.value==='DEVPL_MOCK' && !inbox);
       mode.addEventListener('change',()=>{regenerate.hidden=!(c01SemanticStage && stage.status==='DRAFT' && mode.value==='DEVPL_MOCK' && !inbox);});
-      form.append(save,alternative,nearButtonStatus,segmentMeterBox,regenerate,review); section.append(form);
-      if(preCode.semantic_model)section.append(semanticAdvancedDetails(preCode.semantic_model));
+      form.append(save,alternative,nearButtonStatus,segmentMeterBox,regenerate,review);
+      const external=stage.stage_id==='product-vision'&&preCode.authoring_e&&activeOrigin!=='IE_E'?externalCandidate(preCode):null;
+      if(external)form.append(external);
+      const updateMode=()=>{const isExternal=mode.value==='IE_E'&&activeOrigin!=='IE_E';
+        if(external)external.hidden=!isExternal;
+        for(const node of [textLabel,textarea,save])node.hidden=isExternal;
+        review.hidden=isExternal&&stage.status==='MISSING';
+        if(isExternal){modelPanel.hidden=true;file.hidden=true;fileLabel.hidden=true;alternative.hidden=true;regenerate.hidden=true;segmentMeterBox.hidden=true;}
+      };
+      mode.addEventListener('change',updateMode);updateMode();if(activeOrigin==='IE_E'){save.hidden=true;textarea.readOnly=true;}section.append(form);if(mode.value==='LOCAL_MODEL')void loadInstalledModels();cleanFields=Array.from(form.querySelectorAll<HTMLInputElement|HTMLTextAreaElement|HTMLSelectElement>('input,textarea,select')).filter(n=>n!==mode).map(n=>[n,n instanceof HTMLInputElement&&n.type==='checkbox'?n.checked:n.value]);editorDirty=isDirty;
+      if(preCode.semantic_model&&activeOrigin==='DEVPL_MOCK')section.append(semanticAdvancedDetails(preCode.semantic_model));
       if(stage.derivation){
         const d=stage.derivation as typeof stage.derivation & {owner_revision?: {candidate_path?:string};candidate_path?:string;quality_receipt?: {disposition?:string;checks?:Array<{rule_id:string;status:string;message:string}>}}; const provenance=document.createElement('div'); provenance.className='notice notice--info'; provenance.dataset.preCodeDerivation='true';
         const rag=Boolean(d.rag_execution_used);
-        provenance.textContent=`Candidato Markdown · archivo ${d.owner_revision?.candidate_path??d.candidate_path??"DRAFT"} · provider ${d.provider??'devpilot-local'} · modelo ${d.model??'deterministic-semantic-model-template-v3'} · RAG local ${rag?'sí':'no'}${d.rag_grounding_status?` (${d.rag_grounding_status})`:''} · LLM ejecutado ${d.model_execution_used?'sí':'no'} · agente ejecutado ${d.agent_execution_used?'sí':'no'} · red ${d.network_used?'sí':'no'} · API externa ${d.external_api_used?'sí':'no'} · costo USD ${String(d.cost_usd??0)} · edición Owner ${d.owner_edited?'sí':'no'} · revisión humana obligatoria.`;
+        const imported=d as typeof d & {schema?:string;candidate_sha256?:string;draft_sha256?:string;quality_scope?:string;binding?:string};
+        provenance.textContent=imported.schema==='IE-E-TRANSFER/1'
+          ? `Candidato E transferido · RAW SHA-256 ${imported.candidate_sha256} · DRAFT SHA-256 ${imported.draft_sha256} · alcance ${imported.quality_scope} · recibo ${imported.binding}. La transferencia agrega metadatos administrativos y no ejecuta inferencias. Los costos del candidato permanecen en el resultado E y su ledger; revisión humana obligatoria.`
+          : `Candidato Markdown · archivo ${d.owner_revision?.candidate_path??d.candidate_path??"DRAFT"} · provider ${d.provider??'devpilot-local'} · modelo ${d.model??'deterministic-semantic-model-template-v3'} · RAG local ${rag?'sí':'no'}${d.rag_grounding_status?` (${d.rag_grounding_status})`:''} · LLM ejecutado ${d.model_execution_used?'sí':'no'} · agente ejecutado ${d.agent_execution_used?'sí':'no'} · red ${d.network_used?'sí':'no'} · API externa ${d.external_api_used?'sí':'no'} · costo USD ${String(d.cost_usd??0)} · edición Owner ${d.owner_edited?'sí':'no'} · revisión humana obligatoria.`;
         section.append(provenance);
         if(stage.stage_id==='architecture' && d.quality_receipt){
           const quality=d.quality_receipt as {disposition?:string;checks?:Array<{rule_id:string;status:string;message:string}>};
@@ -738,7 +848,7 @@ export function renderPreCodeWizardView(tokenProvider: () => string | null, sess
         const renew=button('Renovar plan/diff sin editar contenido',async()=>{
           setFeedback(feedback,'loading','Revalidando el mismo DRAFT Owner y preparando un plan de 30 minutos…');
           if(!await ensureLiveHumanSession(feedback))return;
-          try{const r=await client().preCodeReview(stage.stage_id);if(!r.ok)throw new Error(formatFindings(r));await load('Plan revalidado sin editar contenido. Comprueba diff/hash y solicita approval dentro de 30 minutos.');}
+          try{const r=await client().preCodeReview(stage.stage_id,{workspace_id:preCode.workspace_id,content_sha256:stage.content_sha256,revision:stage.candidate_revision});if(!r.ok)throw new Error(formatFindings(r));await load('Plan revalidado sin editar contenido. Comprueba diff/hash y solicita approval dentro de 30 minutos.');}
           catch(e){await renderGovernedError(feedback,e);}
         });renew.dataset.preCodeRenewPlan='true';plan.append(renew);
         plan.append(button('Solicitar approval',async()=>{ if(!await ensureLiveHumanSession(feedback)) return; try{const r=await client().preCodeApprovalRequest(stage.stage_id); if(!r.ok) throw new Error(formatFindings(r)); const approvalId=String(((r.data as Record<string,unknown>)?.['pre_code'] as Record<string,unknown>|undefined)?.['approval_id']??''); if(!approvalId) throw new Error('La API no devolvió Approval ID.'); armApprovalCenterArtifactReviewHandoff(session,approvalId); await load(`Approval solicitado: ${approvalId}. Abre Approval Center dirigido y decide con un rol autorizado.`);}catch(e){await renderGovernedError(feedback,e);} }));
@@ -749,7 +859,7 @@ export function renderPreCodeWizardView(tokenProvider: () => string | null, sess
         plan.append(button('Verificar approval y aplicar',async()=>{ if(!await ensureLiveHumanSession(feedback)) return; try{const shown=await client().showApproval(approvalId); const status=String((shown.data as Record<string,unknown>)?.['approval'] && ((shown.data as Record<string,unknown>)['approval'] as Record<string,unknown>)['status'] || ''); if(status!=='approved'){setFeedback(feedback,'block',`Approval todavía está ${status||'pending'}. No se aplica source.`);return;} const r=await client().preCodeApply(stage.stage_id); if(!r.ok) throw new Error(formatFindings(r)); await load('Apply aprobado completado. Freeze es el siguiente gate.');}catch(e){await renderGovernedError(feedback,e);} }));
       }
       section.append(plan);
-      if(preCode.semantic_model)section.append(semanticAdvancedDetails(preCode.semantic_model));
+      if(preCode.semantic_model&&activeOrigin==='DEVPL_MOCK')section.append(semanticAdvancedDetails(preCode.semantic_model));
     }
     if(stage.status==='APPLIED'){
       const reviewId=String(stage.review_id??''), executionId=String(stage.execution_id??'');
@@ -774,7 +884,7 @@ function stageStepper(stages: PreCodeWizardStage[], currentId: string|null|undef
   }
   return nav;
 }
-function button(label:string,handler:()=>Promise<void>):HTMLButtonElement{const b=document.createElement('button');b.type='button';b.textContent=label;b.addEventListener('click',()=>void handler());return b;}
+function button(label:string,handler:()=>Promise<void>|void):HTMLButtonElement{const b=document.createElement('button');b.type='button';b.textContent=label;b.addEventListener('click',()=>void handler());return b;}
 function statusBox(kind:string,text:string):HTMLElement{const div=document.createElement('div');div.className=`notice notice--${kind}`;div.dataset.status=kind.toUpperCase();div.textContent=text;return div;}
 function setFeedback(host:HTMLElement,kind:string,text:string):void{host.replaceChildren(statusBox(kind,text));}
 function errorText(error:unknown):string{return error instanceof Error?error.message:'Error local no clasificado.';}

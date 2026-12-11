@@ -106,6 +106,8 @@ class ApiRoutePolicy:
 
 
 API_ROUTE_POLICIES: dict[tuple[str, str], ApiRoutePolicy] = {
+    ('GET','/api/v1/project-entry/workspaces'): ApiRoutePolicy('project_entry.workspaces','read','protected-human-session'),
+    ('POST','/api/v1/project-entry/workspaces/activate'): ApiRoutePolicy('project_entry.workspaces.activate','read','protected-human-session'),
     ("GET", "/api/v1/auth/session"): ApiRoutePolicy("auth.session.inspect", "read", "protected-human-session"),
     ("GET", "/api/v1/auth/capabilities"): ApiRoutePolicy("auth.capabilities", "read", "protected-human-session"),
     ("POST", "/api/v1/auth/session/rotate"): ApiRoutePolicy("auth.session.rotate", "read", "protected-human-session-mutation"),
@@ -349,6 +351,8 @@ API_ROUTE_POLICIES: dict[tuple[str, str], ApiRoutePolicy] = {
     ("POST", "/api/v1/settings/agent-execution/sessions/{session_id}/cancel"): ApiRoutePolicy("settings.agent_execution.cancel", "approval", "protected-human-session-agent-execution-control"),
     ("POST", "/api/v1/settings/agent-execution/sessions/{session_id}/kill"): ApiRoutePolicy("settings.agent_execution.kill", "approval", "protected-human-session-agent-execution-control"),
     ("POST", "/api/v1/settings/model-gateway/evaluate"): ApiRoutePolicy("settings.model_gateway.evaluate", "read", "protected-human-session-model-evaluation", path_subject=".devpilot/modeling/model_capability_catalog.json"),
+    ("GET", "/api/v1/settings/model-gateway/external-catalogue"): ApiRoutePolicy("settings.model_gateway.external_catalogue", "read", "protected-owner-gateway-config"),
+    ("POST", "/api/v1/settings/model-gateway/external-catalogue"): ApiRoutePolicy("settings.model_gateway.external_catalogue.register", "read", "protected-owner-gateway-runtime-config"),
     ("GET", "/api/v1/settings/policy"): ApiRoutePolicy("settings.policy", "read", "protected-settings-read", path_subject=".devpilot/policy.yaml"),
     ("POST", "/api/v1/settings/providers/plan"): ApiRoutePolicy("settings.providers.plan", "read", "protected-settings-plan", path_subject=".devpilot/providers.yaml"),
     ("GET", "/api/v1/settings/providers/enablement"): ApiRoutePolicy("settings.providers.enablement.status", "read", "protected-human-session-provider-enablement"),

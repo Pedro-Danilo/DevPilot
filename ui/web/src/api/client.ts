@@ -1,3 +1,4 @@
+import type { DevPilotFinding } from './types';
 // UI route contract marker: ui.release-metadata
 // UI route contract marker: ui.release-closure
 // Contract marker: ui.release-package — GSDLC-11-B typed local release package UI/API boundary.
@@ -135,6 +136,15 @@ export class DevPilotApiError extends Error {
   readonly endpoint: string;
   readonly durationMs: number;
 
+  get findings(): DevPilotFinding[] {
+    if (!this.payload || typeof this.payload !== 'object') return [];
+    const rows = (this.payload as { findings?: unknown }).findings;
+    return Array.isArray(rows) ? rows.filter((row): row is DevPilotFinding =>
+      !!row && typeof row === 'object' && typeof row.id === 'string' &&
+      typeof row.message === 'string' && typeof row.severity === 'string') : [];
+  }
+
+
   constructor(message: string, status: number, payload: unknown, endpoint = '', durationMs = 0) {
     super(message);
     this.name = 'DevPilotApiError';
@@ -158,6 +168,15 @@ interface RequestPolicy {
 }
 
 export class DevPilotApiClient {
+  async authoringOperation(action:string,operation:Record<string,unknown>={},binding=''):Promise<DevPilotApplicationResponse> {
+    return this.post('/guided-sdlc/pre-code/stages/product-vision/draft',{mode:'IE_E',content:'',e_action:action,e_operation:operation,e_binding:binding},action==='reevaluate_same_raw'?{timeoutMs:1300000}:{});
+  }
+  async registeredWorkspaces(): Promise<{ok:boolean;data:{epoch:number;active_workspace_id?:string;workspaces:{workspace_id:string;name:string}[]}}> {
+    return this.get('/project-entry/workspaces');
+  }
+  async activateWorkspace(workspace_id:string,expected_epoch:number):Promise<DevPilotApplicationResponse> {
+    return this.post('/project-entry/workspaces/activate',{workspace_id,expected_epoch});
+  }
   readonly baseUrl: string;
   readonly token: string;
   readonly requestTimeoutMs: number;
@@ -279,17 +298,17 @@ export class DevPilotApiClient {
     return this.get('/guided-sdlc/pre-code', { retryNetworkErrors: true, timeoutMs: READINESS_REQUEST_TIMEOUT_MS }) as unknown as Promise<DevPilotApplicationResponse<import('./types').PreCodeWizardResponseData>>;
   }
 
-  async preCodeDraft(stageId: string, payload: { mode: 'MANUAL' | 'IMPORT' | 'DEVPL_MOCK' | 'LOCAL_MODEL' | 'IE_D'; content: string; d_action?: 'generate' | 'cancel' | 'recover' | 'review_fixture' | 'request_approval' | 'approve_plan' | 'apply_plan' | 'freeze_plan' | 'plan_successor'; d_expected_sha256?: string; d_plan_hash?: string | null; d_approval_id?: string | null; d_execution_id?: string | null; d_job_id?: string; d_expected_revision?: number; model?: string; semantic_model?: import('./types').PreCodeSemanticModel | null; regenerate?: boolean }): Promise<DevPilotApplicationResponse> {
+  async preCodeDraft(stageId: string, payload: { draft_action?:'save'|'abandon';expected_candidate?:Record<string,unknown>; mode: 'MANUAL' | 'IMPORT' | 'DEVPL_MOCK' | 'LOCAL_MODEL' | 'IE_D' | 'IE_E'; content: string; e_binding?: string; e_action?: "generate" | "review" | "configure" | "reconfigure" | "transfer"; e_policy?: Record<string,unknown>; e_operation?:Record<string,unknown>; e_expected_sha256?: string; d_action?: 'generate' | 'cancel' | 'recover' | 'review_fixture' | 'request_approval' | 'approve_plan' | 'apply_plan' | 'freeze_plan' | 'plan_successor'; d_expected_sha256?: string; d_plan_hash?: string | null; d_approval_id?: string | null; d_execution_id?: string | null; d_job_id?: string; d_expected_revision?: number; model?: string; semantic_model?: import('./types').PreCodeSemanticModel | null; regenerate?: boolean }): Promise<DevPilotApplicationResponse> {
     // Allow CPU-only Ollama extra bounded time for longer dependent documents.
     // Backend ends first; the UI must leave time to receive the governed result.
     // Architecture C07: backend bounds each unit at 200s; keep 25s transport
     // margin and stay below the shared 240s hard cap, without auto-retry.
     const localBudgetMs = stageId === 'scope' ? 495000 : stageId === 'requirements' ? 555000 : stageId === 'architecture' ? 225000 : 225000;
-    return this.post(`/guided-sdlc/pre-code/stages/${encodeURIComponent(stageId)}/draft`, payload, { timeoutMs: payload.mode === 'IE_D' ? 120000 : payload.mode === 'LOCAL_MODEL' && !payload.content.trim() ? localBudgetMs : READINESS_REQUEST_TIMEOUT_MS });
+    return this.post(`/guided-sdlc/pre-code/stages/${encodeURIComponent(stageId)}/draft`, payload, { timeoutMs: payload.mode === 'IE_E' ? 1300000 : payload.mode === 'IE_D' ? 120000 : payload.mode === 'LOCAL_MODEL' && !payload.content.trim() ? localBudgetMs : READINESS_REQUEST_TIMEOUT_MS });
   }
 
-  async preCodeReview(stageId: string): Promise<DevPilotApplicationResponse> {
-    return this.post(`/guided-sdlc/pre-code/stages/${encodeURIComponent(stageId)}/review`, {}, { timeoutMs: READINESS_REQUEST_TIMEOUT_MS });
+  async preCodeReview(stageId: string, expected?:Record<string,unknown>): Promise<DevPilotApplicationResponse> {
+    return this.post(`/guided-sdlc/pre-code/stages/${encodeURIComponent(stageId)}/review`, expected?{expected_candidate:expected}:{}, { timeoutMs: READINESS_REQUEST_TIMEOUT_MS });
   }
 
   async preCodeApprovalRequest(stageId: string, reason = 'Approve governed pre-code artifact apply.'): Promise<DevPilotApplicationResponse> {
@@ -530,6 +549,13 @@ export class DevPilotApiClient {
     });
   }
 
+  async externalCatalogue():Promise<DevPilotApplicationResponse<{revision:number;bundle:Record<string,unknown>;configuration_options:Record<string,unknown>}>>{
+    return this.get('/settings/model-gateway/external-catalogue',{timeoutMs:PROVIDER_SETTINGS_READ_TIMEOUT_MS});
+  }
+  async registerExternalCatalogue(payload:Record<string,unknown>):Promise<DevPilotApplicationResponse<Record<string,unknown>>>{
+    return this.post('/settings/model-gateway/external-catalogue',payload,{timeoutMs:PROVIDER_SETTINGS_READ_TIMEOUT_MS});
+  }
+
   async evaluateModelGateway(payload: ModelGatewayEvaluationPayload): Promise<DevPilotApplicationResponse> {
     return this.post('/settings/model-gateway/evaluate', payload, {
       timeoutMs: PROVIDER_PLAN_TIMEOUT_MS,
@@ -569,8 +595,8 @@ export class DevPilotApiClient {
     return this.post('/settings/pilot-b/comparison/review',payload,{timeoutMs:20000});
   }
 
-  async probeLocalModelReadiness(): Promise<DevPilotApplicationResponse> {
-    return this.post('/settings/local-model-readiness/probe', {}, { timeoutMs: 20000 });
+  async probeLocalModelReadiness(configuration?: Record<string, unknown>): Promise<DevPilotApplicationResponse> {
+    return this.post('/settings/local-model-readiness/probe', configuration ?? {}, { timeoutMs: 20000 });
   }
 
   async settingsProviders(): Promise<DevPilotApplicationResponse> {
@@ -683,7 +709,7 @@ export class DevPilotApiClient {
   }
 
   async releaseLifecycleStatus(): Promise<DevPilotApplicationResponse<import('./types').ReleaseLifecycleStatus>> {
-    return this.get('/release/lifecycle', { timeoutMs: REPORTS_REQUEST_TIMEOUT_MS, retryNetworkErrors: true }) as Promise<DevPilotApplicationResponse<import('./types').ReleaseLifecycleStatus>>;
+    return this.get<import('./types').ReleaseLifecycleStatus>('/release/lifecycle', { timeoutMs: REPORTS_REQUEST_TIMEOUT_MS, retryNetworkErrors: true });
   }
 
   async releaseLifecycleInstallPlan(): Promise<DevPilotApplicationResponse<{ plan: import('./types').ReleaseLifecyclePlan }>> {
@@ -711,7 +737,7 @@ export class DevPilotApiClient {
   }
 
   async releaseMetadataStatus(): Promise<DevPilotApplicationResponse<import('./types').ReleaseMetadataStatus>> {
-    return this.get('/release/metadata', { timeoutMs: REPORTS_REQUEST_TIMEOUT_MS, retryNetworkErrors: true }) as Promise<DevPilotApplicationResponse<import('./types').ReleaseMetadataStatus>>;
+    return this.get<import('./types').ReleaseMetadataStatus>('/release/metadata', { timeoutMs: REPORTS_REQUEST_TIMEOUT_MS, retryNetworkErrors: true });
   }
 
   async releaseMetadataPrepare(payload: { mode: 'MANUAL'|'AGENT_ASSISTED'; version: string; manual_notes?: string; agent_proposal?: string }): Promise<DevPilotApplicationResponse<{ version_decision: import('./types').ReleaseVersionDecision; release_notes_path: string; release_notes_sha256: string }>> {
@@ -731,19 +757,19 @@ export class DevPilotApiClient {
   }
 
   async releaseClosureStatus(): Promise<DevPilotApplicationResponse<import('./types').ReleaseClosureStatus>> {
-    return this.get('/release/closure', { timeoutMs: REPORTS_REQUEST_TIMEOUT_MS, retryNetworkErrors: true }) as Promise<DevPilotApplicationResponse<import('./types').ReleaseClosureStatus>>;
+    return this.get<import('./types').ReleaseClosureStatus>('/release/closure', { timeoutMs: REPORTS_REQUEST_TIMEOUT_MS, retryNetworkErrors: true });
   }
 
   async releaseClosureFinalize(graphHash: string): Promise<DevPilotApplicationResponse<import('./types').ReleaseClosureStatus>> {
-    return this.post('/release/closure/finalize', { graph_hash: graphHash }, { timeoutMs: REPORTS_REQUEST_TIMEOUT_MS }) as Promise<DevPilotApplicationResponse<import('./types').ReleaseClosureStatus>>;
+    return this.post<import('./types').ReleaseClosureStatus>('/release/closure/finalize', { graph_hash: graphHash }, { timeoutMs: REPORTS_REQUEST_TIMEOUT_MS });
   }
 
   async recoveryStatus(): Promise<DevPilotApplicationResponse<import('./types').RecoveryStatusData>> {
-    return this.get('/recovery', { timeoutMs: REPORTS_REQUEST_TIMEOUT_MS, retryNetworkErrors: true }) as Promise<DevPilotApplicationResponse<import('./types').RecoveryStatusData>>;
+    return this.get<import('./types').RecoveryStatusData>('/recovery', { timeoutMs: REPORTS_REQUEST_TIMEOUT_MS, retryNetworkErrors: true });
   }
 
   async reconciliationStatus(): Promise<DevPilotApplicationResponse<import('./types').ReconciliationStatusData>> {
-    return this.get('/reconciliation', { timeoutMs: REPORTS_REQUEST_TIMEOUT_MS, retryNetworkErrors: true }) as Promise<DevPilotApplicationResponse<import('./types').ReconciliationStatusData>>;
+    return this.get<import('./types').ReconciliationStatusData>('/reconciliation', { timeoutMs: REPORTS_REQUEST_TIMEOUT_MS, retryNetworkErrors: true });
   }
 
   async reconciliationBaseline(execute=false, confirmation=''): Promise<DevPilotApplicationResponse> {
@@ -1086,12 +1112,12 @@ export class DevPilotApiClient {
     }
   }
 
-  private async get(path: string, policy: RequestPolicy = {}): Promise<DevPilotApplicationResponse> {
-    return this.request(path, { method: 'GET' }, policy);
+  private async get<TData = Record<string, unknown>>(path: string, policy: RequestPolicy = {}): Promise<DevPilotApplicationResponse<TData>> {
+    return this.request<TData>(path, { method: 'GET' }, policy);
   }
 
-  private async post(path: string, body: unknown, policy: RequestPolicy = {}): Promise<DevPilotApplicationResponse> {
-    return this.request(path, {
+  private async post<TData = Record<string, unknown>>(path: string, body: unknown, policy: RequestPolicy = {}): Promise<DevPilotApplicationResponse<TData>> {
+    return this.request<TData>(path, {
       method: 'POST',
       body: JSON.stringify(body),
       headers: { 'Content-Type': 'application/json' },
@@ -1107,7 +1133,7 @@ export class DevPilotApiClient {
     return rendered ? `?${rendered}` : '';
   }
 
-  private async request(path: string, init: RequestInit, policy: RequestPolicy = {}): Promise<DevPilotApplicationResponse> {
+  private async request<TData = Record<string, unknown>>(path: string, init: RequestInit, policy: RequestPolicy = {}): Promise<DevPilotApplicationResponse<TData>> {
     const retryDelays = policy.retryNetworkErrors
       ? [...(policy.retryDelaysMs ?? TRANSIENT_NETWORK_RETRY_DELAYS_MS)]
       : [];
@@ -1116,7 +1142,7 @@ export class DevPilotApiClient {
       try {
         const localLongDraft = init.method === 'POST' && /^\/guided-sdlc\/pre-code\/stages\/(?:scope|requirements)\/draft$/.test(path);
         const localTechnology = init.method === 'POST' && path === '/guided-sdlc/pre-code/technology-action' && policy.timeoutMs === 450000;
-        return await this.requestOnce(path, init, normalizeTimeout(policy.timeoutMs ?? this.requestTimeoutMs, localLongDraft ? 560000 : localTechnology ? 450000 : MAX_REQUEST_TIMEOUT_MS), attempt + 1);
+        return await this.requestOnce<TData>(path, init, normalizeTimeout(policy.timeoutMs ?? this.requestTimeoutMs, (path.includes('/guided-sdlc/pre-code/stages/product-vision/draft') && typeof init.body === 'string' && /"mode"\s*:\s*"IE_E"/.test(init.body)) ? 1300000 : localLongDraft ? 560000 : localTechnology ? 450000 : MAX_REQUEST_TIMEOUT_MS), attempt + 1);
       } catch (error) {
         if (!isTransientNetworkError(error) || attempt >= retryDelays.length) throw error;
         await sleep(retryDelays[attempt]);
@@ -1125,7 +1151,7 @@ export class DevPilotApiClient {
     }
   }
 
-  private async requestOnce(path: string, init: RequestInit, timeoutMs: number, attempt: number): Promise<DevPilotApplicationResponse> {
+  private async requestOnce<TData = Record<string, unknown>>(path: string, init: RequestInit, timeoutMs: number, attempt: number): Promise<DevPilotApplicationResponse<TData>> {
     let response: Response;
     const startedAt = performance.now();
     const endpoint = `${this.baseUrl}${path}`;
@@ -1146,10 +1172,11 @@ export class DevPilotApiClient {
     } catch (error) {
       if (error instanceof Error && error.name === 'AbortError') {
         const ieD = path === '/guided-sdlc/pre-code/stages/product-vision/draft' && typeof init.body === 'string' && init.body.includes('"mode":"IE_D"');
-        const uncertainDraft = ieD || /^\/guided-sdlc\/pre-code\/stages\/architecture\/draft$/.test(path);
+        const ieE = path === '/guided-sdlc/pre-code/stages/product-vision/draft' && typeof init.body === 'string' && init.body.includes('"mode":"IE_E"');
+        const uncertainDraft = ieD || ieE || /^\/guided-sdlc\/pre-code\/stages\/architecture\/draft$/.test(path);
         throw new DevPilotApiError(
           uncertainDraft
-            ? `${ieD ? "Product Vision D" : "Architecture"}: tiempo de espera agotado tras ${timeoutMs} ms; resultado incierto. NO REINTENTES. Detén la validación y conserva los recibos.`
+            ? `${ieE ? "Product Vision E" : ieD ? "Product Vision D" : "Architecture"}: tiempo de espera agotado tras ${timeoutMs} ms; resultado incierto. NO REINTENTES. Detén la validación y conserva los recibos.`
             : `Tiempo de espera agotado en ${path} después de ${timeoutMs} ms. Selecciona Reintentar o verifica la API local.`,
           408,
           { state: uncertainDraft ? 'execution_unknown' : 'timeout', timeout_ms: timeoutMs,
@@ -1187,7 +1214,7 @@ export class DevPilotApiClient {
     }
     const durationMs = Math.round(performance.now() - startedAt);
     return {
-      ...(payload as DevPilotApplicationResponse),
+      ...(payload as DevPilotApplicationResponse<TData>),
       client_request: {
         endpoint: path,
         duration_ms: durationMs,

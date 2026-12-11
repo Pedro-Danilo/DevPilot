@@ -1854,4 +1854,5 @@ button, .primary-nav__links a { min-height: var(--dp-control-min-target); }
 
 /* I03: long D review screens must not be covered by sticky navigation. */
 .app-shell:has([data-d-vertical="true"]) .primary-nav.primary-nav--grouped { position: static; }
+.app-shell:has(.pre-code-wizard) .primary-nav.primary-nav--grouped { position: static; }
 [data-authoring-d="true"] { overflow-wrap: anywhere; min-width: 0; }

@@ -91,6 +91,22 @@ class GuidedSDLCApplicationService:
             "source_mutations_performed": False,
         }
 
+    @staticmethod
+    def _pre_code_workbench_next(next_payload: dict[str, Any], pre_code: dict[str, Any]) -> dict[str, Any]:
+        """Replace the old unavailable-workbench placeholder with governed navigation.
+
+        The persisted bounded profile supplies the stage. This read-only link
+        grants neither transition, generation, approval, apply nor freeze.
+        Real workflow blockers and unknown profile state are retained verbatim.
+        """
+        if next_payload.get('disabled_reason')!='STEP_WORKBENCH_NOT_IMPLEMENTED_IN_GSDLC_01_C' or next_payload.get('kind')!='CONTINUE_STEP':return next_payload
+        if not (pre_code.get('available') is True and pre_code.get('server_authoritative') is True):return next_payload
+        stage=pre_code.get('current_stage_id');statuses=pre_code.get('statuses') or {}
+        if stage not in ('product-vision','scope','requirements','architecture','security','test-strategy','traceability'):return next_payload
+        state=statuses.get(stage)
+        if state not in ('MISSING','DRAFT','APPROVAL_REQUIRED','APPROVED','APPLIED'):return next_payload
+        return {**next_payload,'action_id':'next.pre-code.'+stage,'kind':'CONTINUE_STEP','reason_code':'PRE_CODE_STAGE_'+state,'explanation':'Continúa la etapa '+stage+' en Pre-code guiado. Estado persistido: '+state+'. Conserva validación, approval, apply y freeze antes de avanzar.','target_step':stage,'transition_id':None,'navigation_target':'pre-code','available':True,'disabled_reason':None,'approval_needed':state=='APPROVAL_REQUIRED','mutating':False,'executes_action':False,'source_mutations_performed':False,'network_used':False,'external_api_used':False,'expected_evidence':['pre-code:'+stage+':'+state]}
+
     def _apply_planning_journey_overlay(self, *, status_payload: dict[str, Any], next_payload: dict[str, Any], pre_code: dict[str, Any]) -> dict[str, Any]:
         if not pre_code.get("pre_code_ready"):
             return next_payload
@@ -314,6 +330,7 @@ class GuidedSDLCApplicationService:
                             "expected_evidence": ["miasi-applicability-decision"], "source_state_fingerprint": None,
                             "executes_action": False, "network_used": False, "external_api_used": False, "source_mutations_performed": False,
                         }
+            next_payload = self._pre_code_workbench_next(next_payload, pre_code)
             next_payload = self._apply_planning_journey_overlay(status_payload=status_payload, next_payload=next_payload, pre_code=pre_code)
             freshness = str((status_payload.get("freshness") or {}).get("status") or "UNKNOWN").upper()
             revalidation = str((status_payload.get("revalidation") or {}).get("status") or "UNKNOWN").upper()

@@ -71,6 +71,9 @@ class ModelGatewaySettingsService:
         self._auth = {str(row["auth_adapter_id"]): row for row in self.catalog.payload["auth_adapters"]}
 
     def snapshot(self, *, preview_input_tokens: int = 1200, preview_output_tokens: int = 300) -> CommandResult:
+        # Settings registration is read on every snapshot, without restarting
+        # the API or granting provider execution by refreshing this view.
+        self.__init__(self.root)
         enablement = self.enablement.status().data or {}
         runtime_external = {
             str(row.get("provider_id")): row

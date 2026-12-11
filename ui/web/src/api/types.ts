@@ -1277,13 +1277,15 @@ export interface PreCodeSemanticModel {
 
 // DEVPL-GSDLC-05-E / GSDLC-13-C — server-authoritative pre-code wizard with governed MANUAL/IMPORT and deterministic local DEVPL_MOCK for C-01.
 export interface PreCodeWizardStage {
+  candidate_revision?:string;
+  upstream_revalidation_required?: boolean;
   stage_id: string;
   order: number;
   label: string;
   relative_path: string;
   profile_id: string;
   advisor_step: string;
-  allowed_modes: Array<'MANUAL' | 'IMPORT' | 'DEVPL_MOCK' | 'LOCAL_MODEL'>;
+  allowed_modes: Array<'MANUAL' | 'IMPORT' | 'DEVPL_MOCK' | 'LOCAL_MODEL' | 'IE_E'>;
   status: 'MISSING' | 'DRAFT' | 'FINDINGS' | 'APPROVAL_REQUIRED' | 'APPLIED' | 'FROZEN' | string;
   mode?: 'MANUAL' | 'IMPORT' | 'DEVPL_MOCK' | 'LOCAL_MODEL' | null;
   draft_content?: string | null;
@@ -1417,6 +1419,7 @@ export interface AuthoringDProjection {
 
 export interface PreCodeWizardProjection {
   authoring_d?: AuthoringDProjection;
+  authoring_e?: {result_sha256?:string;same_raw_evaluation?:{allowed:boolean;status:string;reason:string;decision_sha256?:string;additional_cost_upper_micro_usd?:number;original_cost_micro_usd?:number;expires_at?:number};source_resolution?:{required:number;verified:number;pending:number;reason?:string|null};base_estimate_micro_usd?:number;refiner?:string;budget_advisory?:boolean;consent?:{effective:boolean;historically_confirmed:boolean;revoked:boolean;expired:boolean;new_confirmation_required:boolean};configuration_read_only?:boolean;authority_diagnostics?:Record<string,boolean>;secondary_evaluator?:string;configuration_options?:{models:{id:string;provider:string;provider_id?:string;model_id?:string;canonical_model_id?:string;model_version?:string;reeval_eligible?:boolean;display_name?:string;refiner_eligible?:boolean;secondary_eligible?:boolean;eligibility_reason?:string;author_eligible:boolean;evaluator_eligible:boolean;credential_present:boolean}[];evaluation_modes:{id:string;eligible:boolean;reason:string}[]};confirmed_sources?:{id:string;text:string;sha256:string;source_ref:string}[];business_need?:string;required_sources?:string[];source_ids?:string[];obligations?:string[];evidence_links?:{obligation:string;source_id:string;quote:string}[];status:string;mode:string;author:string;evaluator:string;initial_candidates:number;network_enabled:boolean;allowed_actions:string[];budget_status:string;professional_verified:false;next_action:string;strategy?:string;binding_sha256?:string;source_set_sha256?:string;reserve_micro_usd?:number;cap_micro_usd?:number;remaining_micro_usd?:number;refinement?:boolean;owner_review?:Record<string,unknown>|null;result?:Record<string,unknown>|null;budget?:Record<string,unknown>|null};
   project_name?:string;
   architecture_inference_pending?:boolean;
   architecture_workbench_documents?:Record<ArchitectureDocumentKind,ArchitectureDocument>;

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import Body, APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
@@ -27,6 +27,41 @@ class ProviderPlanBody(BaseModel):
     reason: str = Field(default="Settings UI plan-only provider change")
 
 
+class ExternalCatalogueBody(BaseModel):
+    bundle: dict[str, Any]
+    expected_revision: int = Field(ge=0)
+    confirmed: bool = False
+    expected_plan_sha256: str | None = None
+
+
+@router.get('/api/v1/settings/model-gateway/external-catalogue')
+def external_catalogue_status(request: Request,service: ApplicationService=Depends(get_application_service)) -> JSONResponse:
+    try:
+        principal,_=_settings_principal(request)
+        if 'owner' not in service.rbac.canonical_roles(principal):raise SettingsDenied('OWNER_REQUIRED')
+        from devpilot_core.modeling.external_catalogue import load
+        from devpilot_core.application.authoring_workspace_e import configuration_options
+        data=load(service.root)
+        return _settings_reply('settings.model_gateway.external_catalogue',{'revision':data['revision'],'bundle':data['bundle'],'configuration_options':configuration_options(service.root),'model_calls':0,'permissions_granted':False})
+    except SettingsDenied:
+        return _settings_reply('settings.model_gateway.external_catalogue',{'reason':'OWNER_REQUIRED'},403)
+
+
+@router.post('/api/v1/settings/model-gateway/external-catalogue')
+def external_catalogue_register(request: Request,body: ExternalCatalogueBody,service: ApplicationService=Depends(get_application_service)) -> JSONResponse:
+    try:
+        principal,_=_settings_principal(request)
+        if 'owner' not in service.rbac.canonical_roles(principal):raise SettingsDenied('OWNER_REQUIRED')
+        from devpilot_core.modeling.external_catalogue import register
+        data=register(service.root,body.model_dump(),principal.actor_id)
+        return _settings_reply('settings.model_gateway.external_catalogue.register',data)
+    except SettingsDenied:
+        return _settings_reply('settings.model_gateway.external_catalogue.register',{'reason':'OWNER_REQUIRED'},403)
+    except (ValueError,KeyError,TypeError,OSError) as error:
+        from devpilot_core.application.authoring_runtime_e import safe_error
+        return _settings_reply('settings.model_gateway.external_catalogue.register',{'reason':safe_error(error)},409)
+
+
 @router.get("/api/v1/settings/workspace")
 def settings_workspace(service: ApplicationService = Depends(get_application_service)) -> JSONResponse:
     return _json(*dispatch_application_request(service, operation="settings.workspace", payload={}))
@@ -38,11 +73,17 @@ def settings_providers(prefer_example: bool = Query(default=False), service: App
 
 
 @router.post("/api/v1/settings/local-model-readiness/probe")
-def settings_local_model_probe(request: Request, service: ApplicationService = Depends(get_application_service)) -> JSONResponse:
+def settings_local_model_probe(request: Request, body: dict[str,Any] | None = Body(default=None), service: ApplicationService = Depends(get_application_service)) -> JSONResponse:
     try:
-        _settings_principal(request)
+        principal,_=_settings_principal(request)
     except SettingsDenied:
         return _settings_reply("settings.local_model_readiness.probe", {"reason": "HUMAN_SESSION_REQUIRED"}, 401)
+    if body:
+        try:
+            if body.get('operation')!='configure_discovery' or 'owner' not in service.rbac.canonical_roles(principal):raise ValueError('LOCAL_DISCOVERY_OWNER_REQUIRED')
+            from devpilot_core.modeling.providers import configure_local_discovery
+            return _settings_reply('settings.local_model_readiness.probe',configure_local_discovery(service.root,body,principal.actor_id))
+        except (ValueError,OSError,KeyError,TypeError):return _settings_reply('settings.local_model_readiness.probe',{'reason':'LOCAL_DISCOVERY_CONFIG_DENIED_OR_STALE'},409)
     # Server RBAC middleware restricts this POST to a human Owner; CSRF is enforced there.
     return _settings_reply("settings.local_model_readiness.probe", service.settings_local_readiness(probe=True))
 

@@ -44,8 +44,14 @@ def host_resources() -> dict[str, Any]:
 def project_local_readiness(root: Path, *, probe: bool = False) -> dict[str, Any]:
     """No probe on refresh; explicit probe may contact validated local loopback endpoints."""
     result = LocalProviderDiscoveryService(Path(root), LocalProviderDiscoveryOptions(
-        probe=probe, provider_ids=PROVIDERS, probe_timeout_seconds=2.0)).build()
+        probe=probe, provider_ids=PROVIDERS, probe_timeout_seconds=2.0, include_model_capabilities=probe)).build()
     report = (result.data or {}).get("report", {})
+    from .catalog import ModelCapabilityCatalog, ModelCapabilityCatalogError
+    try:
+        catalog = ModelCapabilityCatalog(root).payload
+    except ModelCapabilityCatalogError:
+        catalog = {"models": []}
+    capabilities={m["model_id"]:m.get("capabilities",{}) for m in catalog["models"]}
     items = []
     for row in report.get("providers", []):
         configured = bool(row.get("configured"))
@@ -59,9 +65,27 @@ def project_local_readiness(root: Path, *, probe: bool = False) -> dict[str, Any
         elif configured and policy_ok and not healthy: reasons.append("LOCAL_HEALTH_NOT_CONFIRMED")
         if healthy and not installed: reasons.append("NO_MODEL_DISCOVERED")
         reasons.append("TASK_DATASET_EVALUATION_REQUIRED")
+        error_type = str(row.get('error_type') or '')
+        failure = ('TIMEOUT' if error_type == 'timeout' else 'HTTP_ERROR' if error_type == 'http_error'
+                   else 'NETWORK_ERROR' if error_type == 'connection_error' else 'INVALID_RESPONSE')
+        status = ('NOT_CONFIGURED' if not configured else 'ENDPOINT_DENIED' if not policy_ok
+                  else 'NOT_PROBED' if not row.get('probe_attempted') else failure if not healthy
+                  else 'EMPTY' if not installed else 'HEALTHY')
+        if row.get('document_authoring_reason'):
+            status='ENDPOINT_DENIED' if not policy_ok or 'ENDPOINT' in row['document_authoring_reason'] else 'PROVIDER_DENIED'
+            reasons.insert(0,row['document_authoring_reason'])
+        names=list(row.get('models') or [])[:32] if probe else []
+        observed=row.get('model_capabilities') or {}
+        generation_models=[m for m in names if capabilities.get(m,{}).get('text_generation')!='unsupported' and ('completion' in observed.get(m,[]) or not observed.get(m) and capabilities.get(m,{}).get('text_generation')=='supported')]
+        document_allowed=bool(row.get('document_authoring_route_allowed') and healthy and generation_models)
         tasks = [{"task_type": task, "evaluated": False, "evaluation_state": "NOT_TESTED",
                   "eligible": False, "reason": "TASK_DATASET_EVALUATION_REQUIRED"} for task in TASKS]
         items.append({"provider_id": row["provider_id"], "supported": True,
+            "discovery_status":status,"registry_source":row.get('registry_source',report.get('registry_source')),
+            "error_type":row.get('error_type'),"endpoint":row.get('endpoint'),"probe_status":row.get('probe_status'),
+            "generation_route_enabled":row.get('generation_route_enabled',False),"generation_models":generation_models,
+            "document_authoring_allowed":document_allowed,"explicit_owner_action_required":True,"model_capabilities":observed,
+            "discovery_opt_in":row.get('discovery_opt_in',False),
             "configured": configured, "healthy": healthy if probe and configured and policy_ok else None,
             "healthy_state": ("HEALTHY" if healthy else "UNAVAILABLE") if probe and configured and policy_ok else "NOT_TESTED",
             "models": list(row.get("models") or [])[:32] if probe else [],

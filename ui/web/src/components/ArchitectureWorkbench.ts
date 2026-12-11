@@ -48,7 +48,7 @@ export function renderArchitectureWorkbench(options: {
   const busy=() => state.busy || Boolean(pendingServer) || state.uncertain;
   const mayMutate=() => owner && p.current_stage_id==='architecture' && !arch.approval_id && ['MISSING','DRAFT','FINDINGS','APPROVAL_REQUIRED'].includes(arch.status);
   type AuthoringMode=PreCodeWizardStage['allowed_modes'][number];
-  const modeLabels:Record<AuthoringMode,string>={LOCAL_MODEL:'Modelo local · asistente de redacción',DEVPL_MOCK:'DevPilot · Diseño local + RAG / sin API',MANUAL:'Manual',IMPORT:'Importar archivo local'};
+  const modeLabels:Partial<Record<AuthoringMode,string>>={LOCAL_MODEL:'Modelo local · asistente de redacción',DEVPL_MOCK:'DevPilot · Diseño local + RAG / sin API',MANUAL:'Manual',IMPORT:'Importar archivo local'};
   const supportedModes=arch.allowed_modes.filter(value=>Object.hasOwn(modeLabels,value));
   let authoringMode=supportedModes.includes(arch.mode as AuthoringMode)?arch.mode as AuthoringMode:supportedModes.includes('LOCAL_MODEL')?'LOCAL_MODEL':supportedModes[0];
   const preferredModel=String(arch.derivation?.model??p.r03_04_authoring?.technology?.model??'');

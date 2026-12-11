@@ -149,6 +149,42 @@ class ProviderRegistry:
             semantic_valid=True,
         )
 
+    def discovery_config(self, provider_id):
+        """Explicit loopback discovery opt-in never enables model execution."""
+        import json
+        from dataclasses import replace
+        from .local_endpoint_policy import LocalEndpointPolicy
+        path=self.root/'outputs/settings/local_discovery_opt_in.json'
+        config=self.get(provider_id)
+        if not path.is_file() or provider_id!='ollama':return config,False
+        from devpilot_core.validation.authoring_identity import _physical_d_path
+        _physical_d_path(path);value=json.loads(path.read_bytes())
+        if value.get('schema')!='LOCAL-DISCOVERY-OPT-IN/1' or value.get('provider_id')!=provider_id or value.get('inference_enabled') is not False:raise ValueError('LOCAL_DISCOVERY_CONFIG_INVALID')
+        decision=LocalEndpointPolicy.load(self.root).evaluate(provider_id,value.get('endpoint'))
+        # Project a later policy denial through the existing detector. Never
+        # probe it or fall back to a different endpoint.
+        return replace(config,endpoint=decision.normalized_endpoint if decision.ok else value.get('endpoint'),enabled=False),True
+
+    def local_authoring_config(self, *, validate=True):
+        """Historical explicit Owner document operation, never global enablement.
+
+        Discovery and all local authoring consumers resolve the same endpoint.
+        An override or prior opt-in is authoritative: denial never falls back.
+        """
+        from dataclasses import replace
+        from .local_endpoint_policy import LocalEndpointPolicy
+        if not self.used_example and self.source_path!='built-in-defaults':
+            config=self.get('ollama');opt_in=False
+        else:config,opt_in=self.discovery_config('ollama')
+        if not validate:return config
+        if not self.semantic_valid or config is None or config.external_api or config.requires_api_key or config.kind.value!='local':
+            raise ValueError('LOCAL_DOCUMENT_PROVIDER_DENIED')
+        decision=LocalEndpointPolicy.load(self.root).evaluate('ollama',config.endpoint)
+        if not decision.ok:raise ValueError('LOCAL_DOCUMENT_ENDPOINT_DENIED')
+        if not opt_in and (self.used_example or self.source_path=='built-in-defaults') and decision.normalized_endpoint not in ('http://localhost:11434','http://127.0.0.1:11434'):
+            raise ValueError('LOCAL_DOCUMENT_DEFAULT_ENDPOINT_DENIED')
+        return replace(config,endpoint=decision.normalized_endpoint)
+
     def get(self, provider_id: str) -> ModelProviderConfig | None:
         return self.providers.get(provider_id.strip().lower())
 
@@ -519,3 +555,35 @@ def _relative(path: Path, root: Path) -> str:
         return str(path.resolve().relative_to(root.resolve())).replace("\\", "/")
     except ValueError:
         return str(path).replace("\\", "/")
+
+
+def configure_local_discovery(root,body,actor):
+    """Owner-confirmed discovery metadata only; use existing registry/policy."""
+    import json,hashlib,os,tempfile
+    from devpilot_core.workspace.runtime_fence import runtime_fence
+    from devpilot_core.validation.authoring_identity import _physical_d_path
+    from .local_endpoint_policy import LocalEndpointPolicy
+    root=Path(root);path=root/'outputs/settings/local_discovery_opt_in.json'
+    with runtime_fence(root,exclusive=True,name='local-discovery-config'):
+        if path.exists():_physical_d_path(path)
+        prior=hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None
+        if (body.get('confirmed') is True or 'expected_sha256' in body) and body.get('expected_sha256')!=prior:raise ValueError('LOCAL_DISCOVERY_CONFIG_STALE')
+        registry=ProviderRegistry.load(root)
+        if not registry.semantic_valid or registry.get('ollama') is None:raise ValueError('LOCAL_PROVIDER_REGISTRY_INVALID')
+        decision=LocalEndpointPolicy.load(root).evaluate('ollama',body.get('endpoint'))
+        if not decision.ok:raise ValueError('LOCAL_DISCOVERY_ENDPOINT_DENIED')
+        plan={'schema':'LOCAL-DISCOVERY-OPT-IN/1','provider_id':'ollama','endpoint':decision.normalized_endpoint,'inference_enabled':False,'actor':actor,'prior_sha256':prior}
+        raw=json.dumps(plan,sort_keys=True,separators=(',',':')).encode();digest=hashlib.sha256(raw).hexdigest()
+        if body.get('confirmed') is not True:return {'status':'REVIEW_REQUIRED','plan_sha256':digest,'expected_sha256':prior,'endpoint':decision.normalized_endpoint,'inference_enabled':False}
+        if body.get('plan_sha256')!=digest:raise ValueError('LOCAL_DISCOVERY_PLAN_STALE')
+        path.parent.mkdir(parents=True,exist_ok=True);_physical_d_path(path.parent)
+        history=path.parent/('local_discovery_'+digest+'.json')
+        if not history.exists():
+            with history.open('xb') as file:file.write(raw);file.flush();os.fsync(file.fileno())
+        fd,tmp=tempfile.mkstemp(dir=path.parent,prefix='.local-discovery-')
+        try:
+            with os.fdopen(fd,'wb') as file:file.write(raw);file.flush();os.fsync(file.fileno())
+            os.replace(tmp,path)
+        finally:
+            if os.path.exists(tmp):os.unlink(tmp)
+        return {'status':'DISCOVERY_CONFIGURED','sha256':digest,'inference_enabled':False,'endpoint':decision.normalized_endpoint,'provider_enablement_changed':False}

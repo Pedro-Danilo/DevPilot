@@ -13,6 +13,7 @@ from devpilot_core.policy.authoring_budget import (
 from devpilot_core.observability.tracing import TraceContext, SpanStatus
 from devpilot_core.application.artifact_lifecycle_service import ArtifactLifecycleService, ArtifactState
 from devpilot_core.rag.authoring_context import check_parity
+from devpilot_core.policy.authoring_eco import plan_d
 
 VERSION='IE-I05-D/1.0.0'
 JUDGES=quality.JUDGES
@@ -49,15 +50,17 @@ class RoundD:
     slots: tuple
     reservation_id: str
     envelope_sha256: str|None
+    q2_mode: str='DUAL'
     # No storage/approval methods; private in-process evidence only.
 
 
-def begin_round(ctx,router,ledger,policy,request,slots,*,key,expires_at,author_ref,enabled=False,before_dispatch=None):
+def begin_round(ctx,router,ledger,policy,request,slots,*,key,expires_at,author_ref,enabled=False,before_dispatch=None,q2_mode='DUAL'):
+    roles=plan_d(q2_mode).roles
     require(enabled is True,'AUTHORING_D_FLAG_OFF')
     check_parity(ctx);require(type(ledger) is JointAuthoringBudget and type(request) is AuthoringRequestD and request.role=='AUTHOR' and request.plan_arm in ('A0','B0-H'),'D_SCOPE_REQUIRED')
     t,p,e=quality._context(ctx);plan=ctx.a0 if request.plan_arm=='A0' else ctx.b0
     require(request.plan_sha256==plan.prompt_sha256 and request.system==plan.system and request.user==plan.user and request.common_context_sha256==sha(ctx.common) and request.workspace_id==t['key']['workspace_id'] and request.artifact_id==t['key']['artifact_id'] and request.profile_version==p['profile_version'] and request.source_set_sha256==e['source_set_sha256'] and t['document_intent']=='CREATE_NEW_DOCUMENT' and isinstance(author_ref,str) and author_ref.strip(),'AUTHOR_PLAN_MISMATCH')
-    slots=tuple(slots);require(len(slots)==2 and all(type(s) is DeferredSlotD for s in slots) and {s.role for s in slots}==set(JUDGES),'TWO_DISTINCT_REVIEWERS_REQUIRED')
+    slots=tuple(slots);require(len(slots)==len(roles) and all(type(s) is DeferredSlotD for s in slots) and {s.role for s in slots}==set(roles),'TWO_DISTINCT_REVIEWERS_REQUIRED')
     # Both alternative plans and the evaluator caps must fit the SAME selected
     # catalog before an author permit is issued. No automatic larger catalog.
     from dataclasses import replace
@@ -72,7 +75,7 @@ def begin_round(ctx,router,ledger,policy,request,slots,*,key,expires_at,author_r
     for slot in slots:
         slot.validate();require(slot.input_tokens+slot.output_tokens<=window,'CONTEXT_WINDOW_EXCEEDED')
         require((slot.artifact_id,slot.profile_version,slot.source_set_sha256)==(request.artifact_id,request.profile_version,request.source_set_sha256),'PIPELINE_SCOPE_MISMATCH')
-    rid=ledger.reserve_pipeline_d(key=key,principal_ref=request.principal_ref,root_attempt=attempt_plan(request,binding),deferred_slots=slots,expires_at=expires_at)
+    rid=ledger.reserve_pipeline_d(key=key,principal_ref=request.principal_ref,root_attempt=attempt_plan(request,binding),deferred_slots=slots,expires_at=expires_at,q2_mode=q2_mode)
     permit=ledger.permit(rid,request.attempt_id,principal_ref=request.principal_ref,allowed_roles={'AUTHOR'})
     try:
         if before_dispatch is not None:
@@ -82,11 +85,14 @@ def begin_round(ctx,router,ledger,policy,request,slots,*,key,expires_at,author_r
         ledger.cancel(rid);raise
     if c is None or c.capture_status!='CAPTURED_COMPLETE':ledger.cancel(rid)
     else:_bound_receipt(request,receipt,ledger,rid)
-    return RoundD(c,request,receipt,slots,rid,None if c is None else digest(c.envelope.to_dict()))
+    return RoundD(c,request,receipt,slots,rid,None if c is None else digest(c.envelope.to_dict()),q2_mode)
 
 
 def _verify_round(ctx,round_,ledger):
     require(type(round_) is RoundD and type(round_.candidate) is quality.RawCandidateD,'RECEIPT_INCOMPLETE')
+    roles=plan_d(round_.q2_mode).roles
+    snap=ledger.snapshot(round_.reservation_id)
+    require(snap['q2_mode']==round_.q2_mode and {x['role'] for x in snap['attempts']}==set(roles)|{'AUTHOR'} and len(round_.slots)==len(roles) and {s.role for s in round_.slots}==set(roles),'Q2_MODE_BINDING_MISMATCH')
     c=round_.candidate;quality._bind_context(c,ctx)
     require(round_.envelope_sha256==digest(c.envelope.to_dict()),'CANDIDATE_RECEIPT_MISMATCH')
     evidence=_bound_receipt(round_.request,round_.receipt,ledger,round_.reservation_id)
@@ -102,7 +108,7 @@ def evaluate_round(ctx,round_,router,ledger,policy,*,intent,coverage,reviewers,e
         ledger.cancel(round_.reservation_id)
         return {'q1':q,'packets':{},'evaluations':{},'q2':{'status':'Q2_PENDING','d_status':'Q1_NOT_ELIGIBLE','professional_verified':False,'owner_approved':False}}
     reviewers=tuple(reviewers)
-    try:packets=quality.blind_packets(c,ctx,q,reviewers)
+    try:packets=quality.blind_packets(c,ctx,q,reviewers,q2_mode=round_.q2_mode)
     except Exception:
         ledger.cancel(round_.reservation_id);raise
     slots={s.role:s for s in round_.slots};evaluations={};reports={}
@@ -116,7 +122,7 @@ def evaluate_round(ctx,round_,router,ledger,policy,*,intent,coverage,reviewers,e
         except Exception:
             ledger.cancel(round_.reservation_id);raise
     ledger.cancel(round_.reservation_id)
-    return {'q1':q,'packets':packets,'evaluations':evaluations,'q2':quality.reconcile(c,ctx,packets,reviewers,reports)}
+    return {'q1':q,'packets':packets,'evaluations':evaluations,'q2':quality.reconcile(c,ctx,packets,reviewers,reports,q2_mode=round_.q2_mode)}
 
 
 def review_proposal(ctx,round_,evaluated,ledger,*,intent,coverage,reviewers,rendered,owner_bytes,current_candidate_sha256,current_candidate_id,lifecycle,lifecycle_policy_sha256,enabled=False):
@@ -137,13 +143,14 @@ def review_proposal(ctx,round_,evaluated,ledger,*,intent,coverage,reviewers,rend
     packets=evaluated.get('packets',{});evaluations=evaluated.get('evaluations',{});receipts=[author];reports={}
     reviewers=tuple(reviewers)
     if q1['eligible_for_q2']:
-        require(set(packets)==set(JUDGES) and set(evaluations)==set(JUDGES),'Q2_PENDING')
+        roles=plan_d(round_.q2_mode).roles
+        require(set(packets)==set(roles) and set(evaluations)==set(roles),'Q2_PENDING')
         slots={s.role:s for s in round_.slots}
         for r in reviewers:
             req,receipt=evaluations[r.role]
             require(req==quality.evaluator_request(c,ctx,packets[r.role],r,slots[r.role]),'REVIEW_RECEIPT_MISMATCH')
             receipts.append(_bound_receipt(req,receipt,ledger,round_.reservation_id));reports[r.role]=quality.validate_evaluator(c,ctx,packets[r.role],r,req,receipt)
-        q2=quality.reconcile(c,ctx,packets,reviewers,reports)
+        q2=quality.reconcile(c,ctx,packets,reviewers,reports,q2_mode=round_.q2_mode)
     else:
         require(not packets and not evaluations,'Q1_NOT_ELIGIBLE');q2={'status':'Q2_PENDING','d_status':'Q1_NOT_ELIGIBLE','professional_verified':False,'owner_approved':False}
     require(q2==evaluated.get('q2'),'REVIEW_EVIDENCE_MISMATCH')

@@ -110,12 +110,14 @@ class JointAuthoringBudget:
         return tokens,money
     def reserve(self, *, key, principal_ref, attempts, expires_at):
         return self._reserve(key=key,principal_ref=principal_ref,attempts=attempts,expires_at=expires_at,deferred={},root_role="AUTHOR")
-    def reserve_pipeline_d(self, *, key, principal_ref, root_attempt, deferred_slots, expires_at):
+    def reserve_pipeline_d(self, *, key, principal_ref, root_attempt, deferred_slots, expires_at, q2_mode="DUAL"):
         """Reserve caps before RAW exists, without granting a generic permission.
 
         Each slot is a *server-internal D-only* template. Only an exact binding
         may subsequently acquire a permit. No changes to caps or role set.
         """
+        from .authoring_eco import plan_d
+        q2_plan=plan_d(q2_mode)
         slots=tuple(deferred_slots)
         require(type(root_attempt) is AttemptPlan and root_attempt.role in {'AUTHOR','REFINER'} and
                 all(type(x) is DeferredSlotD for x in slots),'INVALID_PIPELINE_PLAN')
@@ -124,7 +126,8 @@ class JointAuthoringBudget:
                     slot.root_request_sha256==root_attempt.request_sha256 and slot.root_role==root_attempt.role and
                     slot.role not in {'AUTHOR',root_attempt.role} for slot in slots),'PIPELINE_SCOPE_MISMATCH')
         require(len({x.attempt_id for x in slots})==len(slots),'ROLE_SET_INVALID')
-        return self._reserve(key=key,principal_ref=principal_ref,attempts=(root_attempt,*[x.placeholder() for x in slots]),expires_at=expires_at,deferred={x.attempt_id:x for x in slots},root_role=root_attempt.role)
+        require(set(q2_plan.roles)<={x.role for x in slots} and {x.role for x in slots if x.role.startswith('EVALUATOR_')}==set(q2_plan.roles),'ROLE_SET_INVALID')
+        return self._reserve(key=key,principal_ref=principal_ref,attempts=(root_attempt,*[x.placeholder() for x in slots]),expires_at=expires_at,deferred={x.attempt_id:x for x in slots},root_role=root_attempt.role,q2_mode=q2_mode)
     def bind_pipeline_slot_d(self,rid,slot,request,binding,router,policy,*,parent_receipt):
         """Bind exactly once after author completion; still subject to permit.
 
@@ -148,12 +151,15 @@ class JointAuthoringBudget:
             require(a['plan']==slot.placeholder(),'DEFERRED_SLOT_ALREADY_BOUND')
             a['plan']=plan;a['deferred']=None;a['template_sha256']=slot.sha256;a['parent_raw_sha256']=parent_receipt['response_sha256']
             return plan
-    def _reserve(self, *, key, principal_ref, attempts, expires_at,deferred,root_role):
+    def _reserve(self, *, key, principal_ref, attempts, expires_at,deferred,root_role,q2_mode='DUAL'):
+        from .authoring_eco import plan_d
+        q2_plan=plan_d(q2_mode)
+        mandatory=set(q2_plan.roles)|{root_role}
         require(isinstance(key,str) and bool(key) and isinstance(principal_ref,str) and bool(principal_ref) and type(expires_at) is int,'INVALID_RESERVATION')
-        attempts=tuple(attempts); require(3<=len(attempts)<=5 and all(type(a) is AttemptPlan for a in attempts),'INVALID_PLAN')
+        attempts=tuple(attempts); require(len(mandatory)<=len(attempts)<=5 and all(type(a) is AttemptPlan for a in attempts),'INVALID_PLAN')
         for a in attempts:a.validate()
-        require((MANDATORY-{'AUTHOR'}|{root_role})<=set(a.role for a in attempts) and len({a.role for a in attempts})==len(attempts) and len({a.attempt_id for a in attempts})==len(attempts),'ROLE_SET_INVALID')
-        signature=digest({'principal':principal_ref,'attempts':[asdict(a) for a in attempts],'expires':expires_at,'policy':self.policy_sha256,'workspace':self.workspace_id,'root_role':root_role,'deferred':{k:asdict(v) for k,v in sorted(deferred.items())}})
+        require(mandatory<=set(a.role for a in attempts) and len({a.role for a in attempts})==len(attempts) and len({a.attempt_id for a in attempts})==len(attempts),'ROLE_SET_INVALID')
+        signature=digest({'principal':principal_ref,'attempts':[asdict(a) for a in attempts],'expires':expires_at,'policy':self.policy_sha256,'workspace':self.workspace_id,'root_role':root_role,'q2_mode':q2_mode,'deferred':{k:asdict(v) for k,v in sorted(deferred.items())}})
         with self._lock:
             self._expire();require(not self._kill and self._clock()<expires_at,'KILLED_OR_EXPIRED')
             if key in self._keys:
@@ -165,7 +171,7 @@ class JointAuthoringBudget:
                 if k=='request':require(all(a.tokens<=t and amount(a.cap_usd)<=c for a in attempts),'REQUEST_CAP_EXCEEDED')
                 else:require(tokens+new_tokens<=t and money+new_money<=c,'JOINT_CAP_EXCEEDED:'+k)
             rid=uuid4().hex;self._keys[key]=(signature,rid);self._attempt_ids.update(a.attempt_id for a in attempts)
-            self._reservations[rid]={'expires':expires_at,'principal':principal_ref,'attempts':{a.attempt_id:{'plan':a,'state':'RESERVED','deferred':deferred.get(a.attempt_id)} for a in attempts}}
+            self._reservations[rid]={'expires':expires_at,'principal':principal_ref,'q2_mode':q2_mode,'attempts':{a.attempt_id:{'plan':a,'state':'RESERVED','deferred':deferred.get(a.attempt_id)} for a in attempts}}
             return rid
     def permit(self,rid,attempt_id,*,principal_ref,allowed_roles):
         with self._lock:
@@ -210,4 +216,10 @@ class JointAuthoringBudget:
     def snapshot(self,rid):
         with self._lock:
             self._expire();tokens,money=self._totals();r=self._reservations[rid]
-            return {'reservation_id':rid,'policy_sha256':self.policy_sha256,'currency':'USD','states':{k:v['state'] for k,v in r['attempts'].items()},'held_or_settled_tokens':tokens,'held_or_settled_usd':str(money),'remaining_usd':{k:str(c-money) for k,(_,c) in self._limits.items() if k!='request'},'expires_at':r['expires'],'attempts':[{'attempt_id':a['plan'].attempt_id,'role':a['plan'].role,'request_sha256':a['plan'].request_sha256,'route_sha256':a['plan'].route_sha256,'price_ref':a['plan'].price_ref,'cap_usd':str(amount(a['plan'].cap_usd)),'token_cap':a['plan'].tokens,'state':a['state'],'binding_pending':a.get('deferred') is not None,'template_sha256':a.get('template_sha256'),'parent_raw_sha256':a.get('parent_raw_sha256'),'complete_raw_sha256':a.get('complete_raw_sha256'),'settled_simulated_tokens':a.get('actual_tokens'),'settled_simulated_usd':None if 'actual_usd' not in a else str(a['actual_usd']),'reconciliation_sha256':a.get('reconciliation_sha256')} for a in r['attempts'].values()],'usage_scope':'D_PROCESS_FIXTURE_ONLY'}
+            return {'reservation_id':rid,'policy_sha256':self.policy_sha256,'currency':'USD','states':{k:v['state'] for k,v in r['attempts'].items()},'held_or_settled_tokens':tokens,'held_or_settled_usd':str(money),'remaining_usd':{k:str(c-money) for k,(_,c) in self._limits.items() if k!='request'},'expires_at':r['expires'],'attempts':[{'attempt_id':a['plan'].attempt_id,'role':a['plan'].role,'request_sha256':a['plan'].request_sha256,'route_sha256':a['plan'].route_sha256,'price_ref':a['plan'].price_ref,'cap_usd':str(amount(a['plan'].cap_usd)),'token_cap':a['plan'].tokens,'state':a['state'],'binding_pending':a.get('deferred') is not None,'template_sha256':a.get('template_sha256'),'parent_raw_sha256':a.get('parent_raw_sha256'),'complete_raw_sha256':a.get('complete_raw_sha256'),'settled_simulated_tokens':a.get('actual_tokens'),'settled_simulated_usd':None if 'actual_usd' not in a else str(a['actual_usd']),'reconciliation_sha256':a.get('reconciliation_sha256')} for a in r['attempts'].values()],'usage_scope':'D_PROCESS_FIXTURE_ONLY','q2_mode':r['q2_mode']}
+
+
+def durable_authoring_budget_e(path, *, workspace_id, cap_micro_usd):
+    """Durable E implementation of this module's reservation boundary."""
+    from .authoring_budget_e import DurableAuthoringBudget
+    return DurableAuthoringBudget(path,workspace=workspace_id,cap=cap_micro_usd)

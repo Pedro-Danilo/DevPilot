@@ -62,6 +62,8 @@ class ProductDefinitionInput:
     # Requested applicability is scoped to documented project facts, not an ID.
     product_has_ai: bool | None = None
     ai_fact_evidence: tuple[str, ...] = ()
+    # Defaults preserve the original paths and positional caller contract.
+    paths: dict[str, str] = field(default_factory=dict)
 
 
 def _finding(code: str, severity: str, source: str, detail: str, remediation: str) -> dict:
@@ -69,7 +71,7 @@ def _finding(code: str, severity: str, source: str, detail: str, remediation: st
             "observed": detail, "remediation": remediation}
 
 
-def _rf_origins(text: str) -> dict[str, dict[str, str]]:
+def _rf_origins(text: str,relative_path: str='docs/01_requirements/requirements_specification.md') -> dict[str, dict[str, str]]:
     """Only RF origins count as implementation traces; summary mentions do not."""
     found: dict[str, dict[str, str]] = {}
     for match in re.finditer(r"(?ms)^###\s+(RF-\d+)\b([^\n]*)\n(.*?)(?=^###\s+RF-\d+\b|^##\s+|\Z)", text):
@@ -86,7 +88,7 @@ def _rf_origins(text: str) -> dict[str, dict[str, str]]:
         for cid in set(x.upper() for x in _SCOPE_KEY.findall(origin.group(1))):
             # Preserve the first (lowest) RF as a readable witness; multiple RFs
             # may reference the same Scope capability and must not overwrite it.
-            found.setdefault(cid, {'rf_id':rf_id, 'requirement_excerpt':summary[:350], 'requirement_ref':f'docs/01_requirements/requirements_specification.md#{rf_id.lower()}'})
+            found.setdefault(cid, {'rf_id':rf_id, 'requirement_excerpt':summary[:350], 'requirement_ref':f'{relative_path}#{rf_id.lower()}'})
     return found
 
 
@@ -114,6 +116,7 @@ def evaluate_product_definition(registry, documents_root: Path, inputs: ProductD
     findings = []
     rules = []
     for typ, relative, stage in _FILE_TYPES:
+        relative=inputs.paths.get(typ,relative)
         path = (root / relative).resolve()
         if not path.is_relative_to(root):
             raise ValueError("R0208_UNSAFE_DOCUMENT_ROOT")
@@ -142,13 +145,13 @@ def evaluate_product_definition(registry, documents_root: Path, inputs: ProductD
     if not ids:
         findings.append(_finding("SCOPE_CAPABILITY_IDS_ABSENT", "REVIEW_REQUIRED", "mvp-scope",
             "No se reconocen IDs SC-IN para un control automático", "Revisar trazabilidad mediante perfil y pruebas específicas del proyecto"))
-    origins = _rf_origins(requirements)
+    origins = _rf_origins(requirements,inputs.paths.get('requirements-specification','docs/01_requirements/requirements_specification.md'))
     missing = [code for code in ids if code not in origins]
     reference_evidence=[]
     for code in ids:
         rf=origins.get(code)
         reference_evidence.append({
-            'capability_id':code, 'scope_ref':'docs/00_product/mvp_scope.md',
+            'capability_id':code, 'scope_ref':inputs.paths.get('mvp-scope','docs/00_product/mvp_scope.md'),
             'scope_excerpt':_scope_excerpt(scope,code),
             'requirement_rf':rf['rf_id'] if rf else None,
             'requirement_ref':rf['requirement_ref'] if rf else None,

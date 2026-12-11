@@ -1,0 +1,14 @@
+{
+  "schema": "IE-I01-SINGLE-UX/1",
+  "version": "2026-12-09.1",
+  "amendment_ref": "docs/validation/IE_I01_SINGLE_UX_002_20261209.md",
+  "amendment_sha256": "4fa24a5fc2fc2097de5abb9cb183d2674769c0b4dd60ef3e1893288c11bc5412",
+  "artifact_types": [
+    "product-vision"
+  ],
+  "ordinary_mode": "SINGLE_PILOT_UNCALIBRATED",
+  "material_authorization_granted": false,
+  "calibrated": false,
+  "dual_material_and_sampling": "DEFERRED_NO_EVIDENCE",
+  "high_risk_ordinary_acceptance": false
+}

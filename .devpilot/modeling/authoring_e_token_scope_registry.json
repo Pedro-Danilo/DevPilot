@@ -1,0 +1,22 @@
+{
+  "schema": "IE-E-TOKEN-SCOPE-REGISTRY/1",
+  "decisions": [
+    {
+      "parent_ref": "docs/validation/DEC_IE_I41_SINGLE_BIBLIOTECA_20261210.json",
+      "parent_sha256": "e1d3159844fec11d5d151d71ae9274b9c5d2f60450a40127f22a650dc65b8793",
+      "technical_ref": "docs/validation/DEC_IE_I41_TOKEN_SCOPE_20261210.json",
+      "technical_sha256": "68ebe129126e3de77769be46405c1da4b484bbbc425003303246a67a72d319d6",
+      "access_routes": {
+        "openai": "ie-authoring-openai",
+        "anthropic": "ie-authoring-anthropic"
+      }
+    }
+  ],
+  "same_raw_evaluations": [
+    {
+      "workspace_id": "i41-biblioteca-validacion",
+      "decision_ref": "docs/validation/DEC_IE_I41_SAME_RAW_Q2_20261210.json",
+      "decision_sha256": "069ca995d8fb20f5b677458927650a6fb51daf5f73305902b223738e15606cf5"
+    }
+  ]
+}

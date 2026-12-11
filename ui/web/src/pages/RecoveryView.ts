@@ -1,4 +1,5 @@
 import { DevPilotApiClient, DevPilotApiError } from '../api/client';
+import { renderAuthoringOperations } from './AuthoringOperationsView';
 import type { RecoveryStatusData } from '../api/types';
 import { renderAccessibleError, renderContextualHelp } from '../components/ContextualHelp';
 import { renderOperationalSurfaceSummary } from '../components/OperationalPatterns';
@@ -45,6 +46,10 @@ function labeledInput(labelText:string, input:HTMLInputElement):HTMLLabelElement
 
 export function renderRecoveryView(tokenProvider:()=>string|null):HTMLElement{
   const section=document.createElement('section');section.className='recovery-view';section.dataset.uiRouteId='ui.recovery';
+  const authoring=document.createElement('details');const authoringTitle=document.createElement('summary');authoringTitle.textContent='Autoría: trabajos y recuperación histórica excepcional';authoring.append(authoringTitle);section.append(authoring);
+  const loadAuthoring=async()=>{authoring.replaceChildren(authoringTitle);try{const api=new DevPilotApiClient({token:tokenProvider()});const response=await api.preCodeStatus();const p=response.data.pre_code;authoring.append(renderAuthoringOperations(api,p.authoring_e?.binding_sha256,loadAuthoring,p.workspace_id,p.authoring_e?.source_ids,p.authoring_e?.configuration_options?.models));}catch(error){authoring.append(errorPanel(error));}};
+  authoring.addEventListener('toggle',()=>{if(authoring.open&&authoring.children.length===1)void loadAuthoring();});
+  if(new URLSearchParams(window.location.search).get('authoring')==='jobs')authoring.open=true;
   const h=document.createElement('h2');h.textContent='Recovery / Resume';
   const p=document.createElement('p');p.textContent='Recupera contexto desde autoridad server-side. Los checkpoints guardan solo metadatos/referencias; una operación sensible nunca se reejecuta automáticamente después de restart.';
   const legend=document.createElement('p');legend.className='recovery-legend';legend.textContent='Estados de recovery: SAFE_TO_RESUME = metadato seguro; REVALIDATION_REQUIRED = debe confirmar/revalidar; ABORTED_REQUIRES_REPLAN = autoridad cambió; COMPLETED = ya terminado.';

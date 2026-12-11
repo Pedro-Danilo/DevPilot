@@ -1,3 +1,4 @@
+import { renderAuthoringOperations } from './AuthoringOperationsView';
 import { renderUoc011BrowserStateFixture } from '../testing/Uoc011BrowserStateFixture';
 import { DevPilotApiClient } from '../api/client';
 import type {
@@ -298,6 +299,20 @@ export function renderWorkspaceDocumentsView(tokenProvider: () => string, sessio
         } as DevPilotApplicationResponse)
         : undefined;
       next.append(renderGuarded(() => renderWorkspaceContextPanel(contextResponse, state.listError, state.elapsedMs), 'Contexto operativo'));
+      if(activeWorkspaceId&&!state.listError){
+        const sourceHistory=document.createElement('details');sourceHistory.dataset.documentSources='true';
+        const sourceSummary=document.createElement('summary');sourceSummary.textContent='Fuentes de entrada: historial y corrección gobernada';sourceHistory.append(sourceSummary);
+        let sourceLoaded=false;sourceHistory.addEventListener('toggle',async()=>{
+          if(!sourceHistory.open||sourceLoaded)return;sourceLoaded=true;
+          const client=new DevPilotApiClient({token:tokenProvider()});
+          try{const result=await client.preCodeStatus();if(!result.ok)throw new Error(result.message);
+            const ids=result.data.pre_code.authoring_e?.confirmed_sources?.map(s=>s.id)??[];
+            if(!ids.length){sourceHistory.append(document.createTextNode('No hay fuentes de entrada acreditadas para este proyecto.'));return;}
+            sourceHistory.append(renderAuthoringOperations(client,undefined,async()=>{await load(false);},activeWorkspaceId,ids,[],true));
+          }catch(error){sourceHistory.append(document.createTextNode(error instanceof Error?error.message:'Fuentes no disponibles.'));}
+        });next.append(sourceHistory);
+      }
+
 
       if (state.loading && !state.nodes.length) next.append(renderUiStateNotice('loading', 'Construyendo índice bounded del workspace activo…'));
       else if (state.listError) next.append(renderUiStateNotice(state.listError.includes('403') ? 'block' : 'error', state.listError));

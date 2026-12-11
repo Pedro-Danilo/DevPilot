@@ -1,0 +1,55 @@
+"""Verified limited SINGLE scope; no consent, credential or global permission grant."""
+from pathlib import Path
+from decimal import Decimal
+import json,sqlite3,time
+from devpilot_core.policy.authoring_budget import require,sha
+
+
+def load_limited_single(root,workspace,policy):
+    decision=policy.get('q2_scope_decisions',{}).get(workspace,{})
+    if not decision.get('single_scope_adjudication_ref'):return None
+    ref=Path(decision['single_scope_adjudication_ref'])
+    require(not ref.is_absolute() and '..' not in ref.parts and ref.parts[0] in ('docs','.devpilot'),'E_SINGLE_AUTHORITY_PATH')
+    proof=Path(root)/ref
+    for component in (proof,*proof.parents):
+        if component==Path(root).parent:break
+        require(not component.is_symlink() and not getattr(component,'is_junction',lambda:False)(),'E_SINGLE_AUTHORITY_PATH')
+    raw=proof.read_bytes();digest=sha(raw)
+    require(digest==decision.get('single_scope_adjudication_sha256'),'E_SINGLE_AUTHORITY_DRIFT')
+    value=json.loads(raw)
+    require(value.get('status')=='ACCEPTED_LIMITED_SCOPE' and value.get('workspace_id')==workspace and value.get('dual_deferred_explicitly') is True and value.get('calibration_accepted') is False,'E_SINGLE_AUTHORITY_SCOPE')
+    require(type(value.get('expires_at')) is int and time.time()<value['expires_at'],'E_SINGLE_AUTHORITY_EXPIRED')
+    return {'sha256':digest,'proof':value}
+
+
+def enforce_limited_scope(root,act,ctx,auth,effective):
+    """Bind the full v8 grant to exact document, sources, roles, cost and act."""
+    grant=effective.get('limited_authority')
+    if not grant or 'model_roles' not in grant['proof']:return None
+    proof=grant['proof']
+    from devpilot_core.application.authoring_engine_e import quality
+    from .authoring_e import MODELS
+    task,_,_=quality.context_parts(ctx)
+    require(auth.workspace==proof['workspace_id']==act['workspace_id'],'E_SINGLE_WORKSPACE_DENIED')
+    require(act['mode']=='SINGLE_PILOT_UNCALIBRATED' and task['key']['semantic_type']==proof['artifact_type'],'E_SINGLE_ARTIFACT_OR_MODE_DENIED')
+    require(act['strategy']==proof.get('strategy','A0'),'E_SINGLE_STRATEGY_DENIED')
+    require(act['expires_at']<=proof['expires_at'],'E_SINGLE_CONSENT_EXPIRY_EXCEEDS_SCOPE')
+    require(set(act['sources'])==set(proof['source_ids']),'E_SINGLE_SOURCE_SCOPE_DENIED')
+    require(proof['max_initial_candidates']==1 and type(proof['max_refinements']) is int and 0<=int(act['refinement'])<=proof['max_refinements']<=1,'E_SINGLE_CANDIDATE_LIMIT')
+    for role,route in auth.role_providers:
+        require(proof['model_roles'].get(role)==MODELS[route][0],'E_SINGLE_MODEL_ROLE_DENIED')
+    maximum=int(Decimal(str(proof['max_cycle_cost_usd']))*1000000)
+    require(0<act['cap_micro_usd']<=maximum,'E_SINGLE_COST_CAP_EXCEEDED')
+    require(2<=len(auth.role_providers)<=proof['max_external_dispatches']<=4,'E_SINGLE_DISPATCH_LIMIT')
+    require(act.get('limited_authority_sha256')==grant['sha256'],'E_SINGLE_AUTHORITY_RECONFIRM_REQUIRED')
+    return {'sha256':grant['sha256'],'max_micro_usd':maximum,'max_dispatches':proof['max_external_dispatches']}
+
+
+def limited_scope_consumed(root,workspace,digest):
+    """Read only; never initializes/migrates a real ledger during inspection."""
+    path=Path(root)/'outputs/authoring_e'/workspace/'budget.sqlite'
+    if not path.is_file():return False
+    with sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True) as db:
+        exists=db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='limited_authority_cycles'").fetchone()
+        if not exists:return False
+        return db.execute('SELECT 1 FROM limited_authority_cycles WHERE authority=? AND workspace=?',(digest,workspace)).fetchone() is not None

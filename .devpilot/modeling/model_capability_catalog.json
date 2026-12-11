@@ -496,6 +496,60 @@
         "R01-E:provider_route_decision_matrix"
       ],
       "freshness": "historical-block"
+    },
+    {
+      "model_id": "gpt-6.1-sol",
+      "provider_id": "openai",
+      "model_class": "professional-authoring-e-pilot",
+      "context_window": {
+        "state": "known",
+        "tokens": 1050000
+      },
+      "capabilities": {
+        "text_generation": "supported",
+        "classification": "unknown",
+        "structured_output": "supported",
+        "tool_calling_output": "unknown",
+        "vision": "unknown",
+        "coding": "unknown",
+        "embeddings": "unknown"
+      },
+      "cost": {
+        "state": "known",
+        "input_per_1k_usd": 0.002,
+        "output_per_1k_usd": 0.01
+      },
+      "evidence_refs": [
+        "IE-INT04-I01:PROVIDER_SOURCES"
+      ],
+      "freshness": "official-standard-price-2026-12-05"
+    },
+    {
+      "model_id": "claude-sonnet-5-5",
+      "provider_id": "anthropic",
+      "model_class": "professional-authoring-e-pilot",
+      "context_window": {
+        "state": "known",
+        "tokens": 1000000
+      },
+      "capabilities": {
+        "text_generation": "supported",
+        "classification": "unknown",
+        "structured_output": "supported",
+        "tool_calling_output": "unknown",
+        "vision": "unknown",
+        "coding": "unknown",
+        "embeddings": "unknown"
+      },
+      "cost": {
+        "state": "known",
+        "input_per_1k_usd": 0.002,
+        "output_per_1k_usd": 0.01
+      },
+      "evidence_refs": [
+        "IE-INT04-I01:PROVIDER_SOURCES"
+      ],
+      "freshness": "official-standard-price-2026-12-05"
     }
   ],
   "gateway_adapters": [
@@ -916,6 +970,48 @@
       "freshness": "refresh-required",
       "target_regions": [],
       "research_route_id": "long-tail-r01a-unfrozen"
+    },
+    {
+      "access_route_id": "ie-authoring-openai",
+      "provider_id": "openai",
+      "model_id": "gpt-6.1-sol",
+      "gateway_adapter_id": "external-provider-adapter-future",
+      "auth_adapter_id": "env-api-key-future",
+      "locality": "remote",
+      "endpoint_class": "vendor-api",
+      "research_disposition": "conditional",
+      "disposition": "conditional",
+      "runtime_enabled": false,
+      "opt_in_required": false,
+      "external_api": true,
+      "reason": "Exact E pilot; runtime permission only from scoped Owner act; global route disabled.",
+      "evidence_refs": [
+        "IE-INT04-I01:PROVIDER_SOURCES"
+      ],
+      "freshness": "official-standard-price-2026-12-05",
+      "target_regions": [],
+      "research_route_id": "openai-api-direct"
+    },
+    {
+      "access_route_id": "ie-authoring-anthropic",
+      "provider_id": "anthropic",
+      "model_id": "claude-sonnet-5-5",
+      "gateway_adapter_id": "external-provider-adapter-future",
+      "auth_adapter_id": "env-api-key-future",
+      "locality": "remote",
+      "endpoint_class": "vendor-api",
+      "research_disposition": "conditional",
+      "disposition": "conditional",
+      "runtime_enabled": false,
+      "opt_in_required": false,
+      "external_api": true,
+      "reason": "Exact E pilot; runtime permission only from scoped Owner act; global route disabled.",
+      "evidence_refs": [
+        "IE-INT04-I01:PROVIDER_SOURCES"
+      ],
+      "freshness": "official-standard-price-2026-12-05",
+      "target_regions": [],
+      "research_route_id": "anthropic-api-direct"
     }
   ],
   "routing_policy": {

@@ -93,6 +93,21 @@ class OllamaAdapter(ModelAdapter):
                 exc=exc,
             )
 
+    def model_capabilities(self, model: str) -> list[str]:
+        """Read installed model metadata, never /api/generate or inference.
+
+        Uses the same bounded, no-proxy/no-redirect local HTTP transport as tags.
+        Missing metadata is unknown, never professional competence evidence.
+        """
+        endpoint=_normalize_endpoint(self.provider_config.endpoint)
+        if endpoint is None:raise ValueError('OLLAMA_ENDPOINT_INVALID')
+        payload=json.dumps({'model':model,'verbose':False}).encode('utf-8')
+        request=urllib.request.Request(urljoin(endpoint,'/api/show'),data=payload,headers={'Content-Type':'application/json'},method='POST')
+        _,value=_json_request(request,payload,timeout_seconds=self.timeout_seconds,max_response_bytes=self.max_response_bytes)
+        capabilities=value.get('capabilities')
+        if not isinstance(capabilities,list) or not all(isinstance(v,str) for v in capabilities):return []
+        return [v for v in capabilities if v in ('completion','embedding')]
+
     def generate(self, request: ModelCallRequest) -> ModelCallResult:
         prompt = request.prompt or request.text or ""
         model = request.model or self.provider_config.default_model

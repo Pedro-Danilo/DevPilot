@@ -13,6 +13,7 @@ import { runBounded } from '../utils/async';
 import { renderWorkspaceContextPanel } from '../components/WorkspaceContextPanel';
 import { renderAIControlCenterShell } from '../components/AIControlCenterView';
 import { renderModelSettingsView } from '../components/ModelSettingsView';
+import { renderExternalCatalogueSettings } from '../components/ExternalCatalogueSettings';
 import { renderLocalReadiness } from '../components/LocalReadinessView';
 import { renderAgentRuntimeView } from '../components/AgentRuntimeView';
 import { renderRagProvenanceView } from '../components/RagProvenanceView';
@@ -358,7 +359,7 @@ export function renderSettingsView(client: DevPilotApiClient, token: () => strin
     providers.innerHTML = `<span class="badge ${status(state.providers, state.errors.providers).toLowerCase()}">${status(state.providers, state.errors.providers)}</span><h3>Providers de plataforma</h3><p>Listado seguro de DevPilot sin secretos ni activación externa accidental. ${durationLabel(state.durations.providers)}</p>${renderProviderSettings(state.providers)}<pre>${safeJsonForHtml(state.providers?.data?.summary ?? { detail: 'Sin providers cargados.' })}</pre>`;
 
     if (!localReadiness) localReadiness = state.providers?.data?.local_model_readiness || null;
-    const readiness = renderLocalReadiness(localReadiness, localProbeBusy, localProbeNotice);
+    const readiness = renderLocalReadiness(localReadiness, localProbeBusy, localProbeNotice, new DevPilotApiClient({token:token()}));
     readiness.querySelector('#settings-probe-local-models')?.addEventListener('click', async () => {
       if (localProbeBusy) return;
       localProbeBusy = true; localProbeNotice = 'Comprobando exclusivamente endpoints configurados y autorizados en loopback.'; draw();
@@ -421,6 +422,7 @@ export function renderSettingsView(client: DevPilotApiClient, token: () => strin
       actionStatus.textContent = state.modelActionStatus;
       aiControlCenter.prepend(actionStatus);
     }
+    aiControlCenter.querySelector('[data-settings-section="model-gateway"] .settings-section-disclosure__body')?.append(renderExternalCatalogueSettings(new DevPilotApiClient({token:token()})));
     aiControlCenter.querySelector('#model-gateway-evaluate')?.addEventListener('click', () => void evaluateModelGateway());
     aiControlCenter.querySelector('#agent-exec-create')?.addEventListener('click', () => void agentExecutionAction('create'));
     aiControlCenter.querySelector('#agent-exec-safe')?.addEventListener('click', () => void agentExecutionAction('safe'));

@@ -5,6 +5,8 @@ import json
 import os
 import subprocess
 import tempfile
+import re
+import stat
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -23,6 +25,24 @@ ALLOWED_ROOTS_ENV = "DEVPILOT_ALLOWED_WORKSPACE_ROOTS"
 
 def _utcnow() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+def workspace_authority_binding(platform_root,workspace_root,workspace_id,registry_raw):
+    """Stable per-project authority; navigation epoch/list order is not authority."""
+    from devpilot_core.policy.authoring_budget import require,digest,sha
+    root=Path(workspace_root).resolve();registry=json.loads(registry_raw)
+    rows=[r for r in registry.get('workspaces',[]) if r.get('workspace_id')==workspace_id]
+    require(len(rows)==1,'E_WORKSPACE_REGISTRATION_DRIFT');row=rows[0]
+    require(row.get('status') in ('active','registered') and row.get('project_id')==workspace_id and Path(row.get('path','')).resolve()==root,'E_WORKSPACE_REGISTRATION_DRIFT')
+    registration=root/'.devpilot/workspace-registration.json'
+    for p in (root,registration,registration.parent):
+        require(not p.is_symlink() and not getattr(p,'is_junction',lambda:False)(),'E_WORKSPACE_REGISTRATION_DRIFT')
+    raw=registration.read_bytes();local=json.loads(raw)
+    require(local.get('workspace_id')==local.get('project_id')==workspace_id and Path(local.get('root_path','')).resolve()==root,'E_WORKSPACE_REGISTRATION_DRIFT')
+    stable={k:v for k,v in row.items() if k not in ('registered_at','updated_at','status')}
+    stable['path']=os.path.normcase(str(root));stable['status_eligible']=True
+    payload={'schema':'WORKSPACE-AUTHORITY/1','entry':stable,'registry_schema':registry.get('schema_version'),
+        'registry_defaults':registry.get('defaults'),'local_registration_sha256':sha(raw)}
+    return {'schema':'WORKSPACE-AUTHORITY/1','sha256':digest(payload)}
 
 
 def _atomic_json(path: Path, payload: dict[str, Any]) -> None:
@@ -80,12 +100,21 @@ def _workspace_registry_payload(
             "registered_at": now,
             "updated_at": now,
         }
+    prior_rows = [row for row in existing_rows if row.get('workspace_id') == workspace_id]
+    if len(prior_rows) > 1:
+        raise ValueError('WORKSPACE_REGISTRATION_AMBIGUOUS')
+    if prior_rows:
+        prior = prior_rows[0]
+        if prior.get('project_id') != project_id or Path(prior.get('path', '')).resolve() != workspace_root.resolve():
+            raise ValueError('WORKSPACE_REGISTRATION_IDENTITY_DRIFT')
+        # Navigation cannot reset registered permissions or security fields.
+        active_row = {**prior, 'updated_at': now}
     return {
         "schema_version": "1.0",
         "created_by": str(existing.get("created_by") or "DEVPL-GSDLC-13-B-03"),
         "updated_at": now,
         "active_workspace_id": workspace_id,
-        "defaults": {
+        "defaults": existing.get('defaults') or {
             "deny_unregistered_workspaces": True,
             "cross_workspace_state_reads": False,
             "secret_sharing_allowed": False,
@@ -103,7 +132,13 @@ def _workspace_registry_payload(
     }
 
 
-def activate_project_runtime_context(
+def activate_project_runtime_context(platform_root,workspace_root,**kwargs):
+    from .runtime_fence import runtime_fence
+    with runtime_fence(platform_root,exclusive=True):
+        return _activate_project_runtime_context(platform_root,workspace_root,**kwargs)
+
+
+def _activate_project_runtime_context(
     platform_root: Path,
     workspace_root: Path,
     *,
@@ -116,6 +151,11 @@ def activate_project_runtime_context(
     are limited to platform ``outputs/`` runtime/state stores. Existing
     engineering state is never overwritten.
     """
+    # Reject Windows junctions before canonicalization loses their identity.
+    raw_workspace=Path(workspace_root)
+    for part in (raw_workspace,*raw_workspace.parents):
+        if part.exists() and (part.is_symlink() or getattr(part.lstat(),'st_file_attributes',0)&getattr(stat,'FILE_ATTRIBUTE_REPARSE_POINT',0x400)):
+            raise RuntimeError('runtime project context rejects reparse points')
     platform = Path(platform_root).resolve()
     workspace = Path(workspace_root).resolve()
     guard = PathGuard(platform, allowed_external_roots=tuple(Path(p).resolve() for p in allowed_roots))
@@ -128,7 +168,7 @@ def activate_project_runtime_context(
         raise RuntimeError("runtime project context requires project.yaml and workspace-registration.json")
     metadata = parse_project_yaml_metadata(project_file)
     project_id = str(metadata.get("project_id") or "").strip()
-    if not project_id:
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,127}',project_id):
         raise RuntimeError("project.yaml has no project_id")
     registration = json.loads(registration_file.read_text(encoding="utf-8-sig"))
     workspace_id = str(registration.get("workspace_id") or "").strip()
@@ -150,6 +190,13 @@ def activate_project_runtime_context(
                 existing_registry = decoded if isinstance(decoded, dict) else None
             except (UnicodeDecodeError, json.JSONDecodeError):
                 raise RuntimeError("existing runtime registry is corrupt/unreadable")
+        if existing_registry and existing_registry.get('active_workspace_id')==workspace_id and state_path.is_file():
+            from devpilot_core.guided_sdlc.registry_binding import WorkspaceRegistryBindingResolver
+            resolver=WorkspaceRegistryBindingResolver(platform,registry_path=registry_path);resolver.path_guard=guard
+            if resolver.resolve(workspace_id).root!=workspace:raise RuntimeError('runtime workspace identity mismatch')
+            return {'status':'NOOP','workspace_id':workspace_id,'project_id':project_id,'workspace_root':str(workspace),
+                'runtime_registry_path':str(registry_path),'engineering_state_path':str(state_path),'engineering_state_created':False,
+                'epoch':existing_registry.get('epoch',0),'project_source_mutations':0,'network_used':False,'external_api_used':False}
         registry_payload = _workspace_registry_payload(
             workspace,
             workspace_id=workspace_id,
@@ -158,14 +205,12 @@ def activate_project_runtime_context(
             now=now,
             existing=existing_registry,
         )
+        registry_payload['epoch']=int((existing_registry or {}).get('epoch',0))+1
+        registry_payload['activated_at']=now
         _atomic_json(registry_path, registry_payload)
 
         if initialize_engineering_state and not state_path.exists():
             # Repository binding needs the same explicit external-root authority.
-            old_allowed = os.environ.get(ALLOWED_ROOTS_ENV)
-            old_registry = os.environ.get(GUIDED_REGISTRY_ENV)
-            os.environ[ALLOWED_ROOTS_ENV] = str(workspace)
-            os.environ[GUIDED_REGISTRY_ENV] = str(registry_path)
             try:
                 fingerprint = hashlib.sha256(os.path.normcase(str(workspace)).encode("utf-8")).hexdigest()
                 state = WorkspaceEngineeringState.new(
@@ -185,18 +230,14 @@ def activate_project_runtime_context(
                     "fingerprint": hashlib.sha256(f"{head or ''}|{branch or ''}|{dirty_text or ''}".encode("utf-8")).hexdigest(),
                 }
                 state = replace(state, git=git_payload)
-                repo = WorkspaceEngineeringStateRepository(platform, registry_path=registry_path)
+                from devpilot_core.guided_sdlc.registry_binding import WorkspaceRegistryBindingResolver
+                resolver=WorkspaceRegistryBindingResolver(platform,registry_path=registry_path)
+                resolver.path_guard=guard
+                repo = WorkspaceEngineeringStateRepository(platform, registry_path=registry_path,resolver=resolver)
                 repo.save(state)
                 state_created = True
             finally:
-                if old_allowed is None:
-                    os.environ.pop(ALLOWED_ROOTS_ENV, None)
-                else:
-                    os.environ[ALLOWED_ROOTS_ENV] = old_allowed
-                if old_registry is None:
-                    os.environ.pop(GUIDED_REGISTRY_ENV, None)
-                else:
-                    os.environ[GUIDED_REGISTRY_ENV] = old_registry
+                pass
     except Exception:
         if registry_before is None:
             registry_path.unlink(missing_ok=True)

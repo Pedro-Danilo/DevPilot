@@ -72,6 +72,8 @@ class ModelCapabilityCatalog:
             raise ModelCapabilityCatalogError(f"model capability catalog is unreadable: {exc}") from exc
         if not isinstance(data, dict):
             raise ModelCapabilityCatalogError("model capability catalog root must be an object")
+        from .external_catalogue import load,merge
+        data=merge(data,load(self.root)['bundle'])
         return data
 
     def _validate_semantics(self) -> None:

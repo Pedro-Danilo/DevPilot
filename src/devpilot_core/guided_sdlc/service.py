@@ -46,7 +46,10 @@ class GuidedSDLCService:
         resolved = raw if raw.is_absolute() else root / raw
         configured_registry = registry_path
         if configured_registry is None:
+            runtime = root / 'outputs/runtime/active_workspace_registry.json'
             configured_registry = os.environ.get(GUIDED_SDLC_WORKSPACE_REGISTRY_ENV, "").strip() or ".devpilot/workspaces/workspace_registry.json"
+            if runtime.is_file():
+                configured_registry = runtime
         return cls(
             WorkspaceEngineeringStateRepository(root, registry_path=configured_registry),
             WorkflowEngine.from_catalog_path(resolved),

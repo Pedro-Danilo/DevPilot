@@ -15,13 +15,20 @@
     "credential_values_persisted": false,
     "credential_resolution_boundary": "execution-only",
     "max_connectivity_timeout_seconds": 5.0,
-    "required_notices": ["privacy", "terms", "cost", "data_class"]
+    "required_notices": [
+      "privacy",
+      "terms",
+      "cost",
+      "data_class"
+    ]
   },
   "providers": [
     {
       "provider_id": "openai",
       "catalog_provider_id": "openai",
-      "allowed_access_routes": ["openai-api-direct"],
+      "allowed_access_routes": [
+        "openai-api-direct"
+      ],
       "auth_adapter_id": "env-api-key-future",
       "credential_reference_type": "env",
       "credential_reference_name": "OPENAI_API_KEY",
@@ -33,7 +40,9 @@
     {
       "provider_id": "gemini",
       "catalog_provider_id": "google-gemini",
-      "allowed_access_routes": ["gemini-api-paid"],
+      "allowed_access_routes": [
+        "gemini-api-paid"
+      ],
       "auth_adapter_id": "env-api-key-future",
       "credential_reference_type": "env",
       "credential_reference_name": "GEMINI_API_KEY",
@@ -52,5 +61,43 @@
     "06-C PASS is fake-vendor only; no real external API call is required or performed.",
     "R01 historical evidence is architectural input, not perpetual runtime authorization.",
     "A real provider route remains conditional until an approved provider-specific ADR and fresh F0/F1 evidence satisfy all 12 gates."
-  ]
+  ],
+  "authoring_e_staging": {
+    "enabled": true,
+    "runtime_default": false,
+    "workspace_id": "ie-pv-b-e",
+    "scope": "SINGLE_PILOT_UNCALIBRATED",
+    "providers": {
+      "openai": {
+        "model": "gpt-6.1-sol",
+        "access_route": "ie-authoring-openai",
+        "endpoint": "https://api.openai.com/v1/responses",
+        "roles": [
+          "AUTHOR",
+          "REFINER"
+        ]
+      },
+      "anthropic": {
+        "model": "claude-sonnet-5-5",
+        "access_route": "ie-authoring-anthropic",
+        "endpoint": "https://api.anthropic.com/v1/messages",
+        "roles": [
+          "EVALUATOR_PRIMARY",
+          "REEVAL_PRIMARY"
+        ]
+      }
+    },
+    "data_class": "OWNER_AUTHORIZED_B_STAGING",
+    "credential_resolution": "execution-only",
+    "max_output_tokens": 24576,
+    "expires_after_seconds": 86400,
+    "not_global_enablement": true,
+    "workspace_owner_scope_enabled": true,
+    "q2_scope_decisions": {
+      "i41-biblioteca-validacion": {
+        "single_scope_adjudication_ref": "docs/validation/DEC_IE_I41_SINGLE_BIBLIOTECA_20261210.json",
+        "single_scope_adjudication_sha256": "e1d3159844fec11d5d151d71ae9274b9c5d2f60450a40127f22a650dc65b8793"
+      }
+    }
+  }
 }

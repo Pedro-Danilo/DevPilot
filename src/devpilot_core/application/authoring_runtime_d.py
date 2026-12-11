@@ -58,8 +58,8 @@ def _read(p,cap=4_000_000):
     with p.open('rb') as f: raw=f.read(cap+1)
     require(len(raw)<=cap,'D_RUNTIME_SIZE_BLOCK');return raw
 
-def _live_session(service,principal,session):
-    require(session.principal==principal and principal.auth_method=='human-session' and principal.actor_id=='local-owner' and 'owner' in service.rbac.canonical_roles(principal) and WORKSPACE in principal.workspace_scopes,'D_RUNTIME_AUTH_BLOCK')
+def _live_session(service,principal,session,*,workspace=WORKSPACE):
+    require(session.principal==principal and principal.auth_method=='human-session' and principal.actor_id=='local-owner' and 'owner' in service.rbac.canonical_roles(principal) and workspace in principal.workspace_scopes,'D_RUNTIME_AUTH_BLOCK')
     store=service.approval_auth_store
     require(store is not None,'D_RUNTIME_AUTH_BLOCK')
     live=store.find_session_by_authority(actor_id=principal.actor_id,created_at=session.created_at,rotation_counter=session.rotation_counter)
@@ -94,14 +94,14 @@ def _act(service):
     return a,h
 
 
-def _historical_bootstrap(service,principal,receipt,target):
+def _historical_bootstrap(service,principal,receipt,target,*,workspace=WORKSPACE):
     # Validate historical identity, exact scope and timing, even when the old
     # session was revoked *after* bootstrap by active-workspace reconciliation.
     # Never reuse the approval to authorize another filesystem operation.
     record=service.approvals.service.store.get(receipt['approval_id'])
-    require(record is not None and record.status=='approved' and record.decided_by==principal.actor_id and record.actor==principal.actor_id and record.tool_id==BOOTSTRAP_TOOL_ID and record.action==BOOTSTRAP_ACTION and record.subject==WORKSPACE,'D_BOOTSTRAP_AUTH_BLOCK')
+    require(record is not None and record.status=='approved' and record.decided_by==principal.actor_id and record.actor==principal.actor_id and record.tool_id==BOOTSTRAP_TOOL_ID and record.action==BOOTSTRAP_ACTION and record.subject==workspace,'D_BOOTSTRAP_AUTH_BLOCK')
     scope=record.scope
-    expected={'actor_id':principal.actor_id,'tool_id':BOOTSTRAP_TOOL_ID,'action':BOOTSTRAP_ACTION,'subject':WORKSPACE,'plan_hash':receipt['plan_hash'],'preimage_hash':receipt['preimage_hash'],'target_root':str(target),'entry_mode':'CREATE_NEW'}
+    expected={'actor_id':principal.actor_id,'tool_id':BOOTSTRAP_TOOL_ID,'action':BOOTSTRAP_ACTION,'subject':workspace,'plan_hash':receipt['plan_hash'],'preimage_hash':receipt['preimage_hash'],'target_root':str(target),'entry_mode':'CREATE_NEW'}
     require(all(scope.get(k)==v for k,v in expected.items()),'D_BOOTSTRAP_AUTH_BLOCK')
     b=record.metadata.get('authenticated_approval_binding',{});created=b.get('session_created_at','');rotation=b.get('session_rotation_counter',-1)
     require(b.get('actor_id')==principal.actor_id and b.get('role_at_decision')=='owner' and b.get('allowed') is True and type(rotation) is int and rotation>=0 and b.get('session_binding_id')==safe_session_binding_id(principal.actor_id,created,rotation),'D_BOOTSTRAP_AUTH_BLOCK')

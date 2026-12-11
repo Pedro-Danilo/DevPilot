@@ -283,6 +283,48 @@ def create_app(
             response.headers.setdefault("X-DevPilot-Policy", "allowed")
         return response
 
+    # The current product has one active context. Serialize full route execution,
+    # including authorization, against activation; never mutate global env per request.
+    import asyncio
+    import json
+    from datetime import datetime
+    context_lock=asyncio.Lock()
+    active_context_requests=0
+    context_transition=False
+    @app.middleware('http')
+    async def serialized_context(request:Request,call_next):
+        nonlocal active_context_requests,context_transition
+        activation=request.url.path=='/api/v1/project-entry/workspaces/activate' or request.url.path=='/api/v1/project-entry/execute'
+        async with context_lock:
+            if context_transition or (activation and active_context_requests):
+                return _security_json_response(request,{'ok':False,'message':'WORKSPACE_BUSY: espera que termine la operación activa; no se mueve el trabajo.','data':{},'findings':[]},409)
+            if activation:context_transition=True
+            active_context_requests+=1
+        try:
+            from devpilot_core.workspace.runtime_fence import runtime_fence
+            fence=runtime_fence(resolved_root,exclusive=activation)
+            try:fence.__enter__()
+            except RuntimeError:
+                return _security_json_response(request,{'ok':False,'message':'WORKSPACE_BUSY_CROSS_PROCESS','data':{},'findings':[]},409)
+            registry=resolved_root/'outputs/runtime/active_workspace_registry.json'
+            token=request.cookies.get(SESSION_COOKIE_NAME,'')
+            if token and request.url.path.startswith('/api/v1/') and not request.url.path.startswith('/api/v1/auth/'):
+                try:
+                    current=app.state.auth_service.resolve(token)
+                    payload=json.loads(registry.read_text(encoding='utf-8-sig')) if registry.is_file() else {}
+                    activated=payload.get('activated_at')
+                    if activated and datetime.fromisoformat(current.created_at.replace('Z','+00:00'))<datetime.fromisoformat(activated.replace('Z','+00:00')):
+                        return _security_json_response(request,{'ok':False,'message':'El proyecto cambió. Vuelve a iniciar sesión.','data':{},'findings':[{'id':'WORKSPACE_SESSION_EPOCH_STALE','severity':'block','message':'Reautenticación necesaria para el contexto activo.'}]},401)
+                except SessionInvalid:pass
+                except (OSError,ValueError,KeyError):
+                    return _security_json_response(request,{'ok':False,'message':'WORKSPACE_CONTEXT_RECOVERY_REQUIRED','data':{},'findings':[]},409)
+            return await call_next(request)
+        finally:
+            if 'fence' in locals():fence.__exit__(None,None,None)
+            async with context_lock:
+                active_context_requests-=1
+                if activation:context_transition=False
+
     app.include_router(auth.router)
     app.include_router(status.router)
     app.include_router(project_entry.router)

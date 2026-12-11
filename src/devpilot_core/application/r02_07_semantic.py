@@ -55,6 +55,8 @@ def _read_frozen(root: Path, project_id: str, stage_id: str) -> tuple[str,str]:
         raise ValueError('R0207_UPSTREAM_STATE_REQUIRED') from exc
     if data.get('workspace_id') != project_id or row.get('status') != 'FROZEN' or not row.get('execution_id'):
         raise ValueError('R0207_UPSTREAM_NOT_FROZEN')
+    from .pre_code_authority import frozen_stage_path
+    frozen_stage_path(root,project_id,stage_id,STAGE_PATHS[stage_id])
     # Upstream document is read only from the registered external workspace.
     return str(row.get('content_sha256') or ''), str(row.get('approval_id') or '')
 
@@ -73,8 +75,20 @@ def _write_immutable_md(path: Path, content: str) -> str:
             handle.write(normalized);handle.flush();os.fsync(handle.fileno())
     return digest
 
-def persist_owner_revision(root:Path, *, workspace_id:str, stage_id:str, generation:dict, content:str)->dict:
-    if workspace_id!="admon_empresa_unipersonal_con_agentes" or stage_id not in STAGES:raise ValueError("R0207_SCOPE_DENY")
+def _require_document_scope(root,workspace_id,stage_id,*,explicit_owner_action=False,workspace_root=None):
+    if stage_id not in STAGES:raise ValueError('R0207_PILOT_OR_STAGE_DENIED')
+    if workspace_id=='admon_empresa_unipersonal_con_agentes':return
+    if not explicit_owner_action:raise ValueError('R0207_PILOT_OR_STAGE_DENIED')
+    from .ui_workspace_context import UiWorkspaceContextResolver
+    context=UiWorkspaceContextResolver(root).resolve()
+    if not context.valid or context.active_workspace_id!=workspace_id or context.active_workspace_root is None:
+        raise ValueError('R0207_REGISTERED_OWNER_CONTEXT_REQUIRED')
+    if workspace_root is not None and context.active_workspace_root.resolve()!=Path(workspace_root).resolve():
+        raise ValueError('R0207_REGISTERED_OWNER_CONTEXT_REQUIRED')
+
+
+def persist_owner_revision(root:Path, *, workspace_id:str, stage_id:str, generation:dict, content:str,explicit_owner_action=False)->dict:
+    _require_document_scope(root,workspace_id,stage_id,explicit_owner_action=explicit_owner_action)
     name=str(generation.get("candidate_path") or "")
     if not re.fullmatch(r"cand-[a-f0-9]{64}\.md",name):raise ValueError("R0207_ORIGIN_CANDIDATE_REQUIRED")
     folder=root/"outputs/mp132_r02_07"/workspace_id/stage_id
@@ -405,10 +419,9 @@ def requirements_compact_prompt(context: dict[str, Any]) -> str:
     )
 
 def generate_local_guided(root: Path, *, workspace_id: str, workspace_root: Path,
-                          stage_id: str, model: str, predecessor_sha256: str = "", previous_content: str = "") -> dict[str,Any]:
+                          stage_id: str, model: str, predecessor_sha256: str = "", previous_content: str = "", explicit_owner_action: bool = False) -> dict[str,Any]:
     """Explicit one-shot Ollama, cached on input+model; never writes workspace."""
-    if workspace_id!='admon_empresa_unipersonal_con_agentes' or stage_id not in STAGES:
-        raise ValueError('R0207_PILOT_OR_STAGE_DENIED')
+    _require_document_scope(root,workspace_id,stage_id,explicit_owner_action=explicit_owner_action,workspace_root=workspace_root)
     if not MODEL_RE.fullmatch(model):
         raise ValueError('R0207_MODEL_INVALID')
     project_path=workspace_root/'.devpilot/project.yaml'
@@ -421,7 +434,8 @@ def generate_local_guided(root: Path, *, workspace_id: str, workspace_root: Path
     upstream: list[tuple[str,str]]=[]
     for stage in (('product-vision',) if stage_id=='scope' else ('product-vision','scope') if stage_id=='requirements' else ()):
         frozen_sha,approval=_read_frozen(root,workspace_id,stage)
-        p=workspace_root/STAGE_PATHS[stage]
+        from .pre_code_authority import frozen_stage_path
+        p=workspace_root/frozen_stage_path(root,workspace_id,stage,STAGE_PATHS[stage])
         if not p.is_file() or p.is_symlink():raise ValueError('R0207_FROZEN_DOCUMENT_MISSING')
         blob=p.read_bytes()
         if len(blob)>50000 or _sha(blob)!=frozen_sha:
@@ -499,7 +513,7 @@ def generate_local_guided(root: Path, *, workspace_id: str, workspace_root: Path
         if not md.name.startswith('cand-') or not md.is_file() or _sha(md.read_bytes())!=saved.get('candidate_sha256'):raise ValueError('R0207_MARKDOWN_DRIFT')
         return saved
     registry=ProviderRegistry.load(root)
-    cfg=registry.get('ollama')
+    cfg=registry.local_authoring_config()
     if not registry.semantic_valid or cfg is None or cfg.external_api or cfg.requires_api_key or cfg.kind.value!='local':
         raise ValueError('R0207_PROVIDER_NOT_LOCAL')
     if not evaluate_loopback_endpoint(provider_id='ollama',endpoint=cfg.endpoint).ok:
@@ -779,6 +793,8 @@ def _run_locked(root:Path,stage_id:str,model:str,dst:Path,adapter:Any,cfg:Any,co
     else:
         health=OllamaAdapter(provider_config=cfg,timeout_seconds=3,max_response_bytes=65536).health()
         if not health.ok or model not in (health.data.get('models') or []):raise ValueError('R0207_MODEL_NOT_AVAILABLE')
+        from devpilot_core.modeling.local_text_capability import require_text_capability
+        require_text_capability(root,cfg,model)
         seed=42 + (int(context.get('predecessor_sha256','0')[:8] or '0',16)%100003)
         # R02-09: durable direct-stage attempt boundary (Vision/Scope).
         # Requirements use segmented or independently receipted repair flows.

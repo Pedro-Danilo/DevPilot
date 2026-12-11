@@ -160,9 +160,14 @@ class PreCodeWizardApplicationService:
         self._lock = threading.RLock()
 
     @staticmethod
-    def begin_authoring_round_d(ctx,router,ledger,policy,request,slots,*,key,expires_at,author_ref,enabled=False,before_dispatch=None):
+    def execute_authoring_round_e(ctx,ledger,authorization,*,root,strategy='A0',refinement=False,post=None,recheck=lambda:None):
+        from devpilot_core.application.authoring_engine_e import run
+        return run(ctx,ledger,authorization,root=root,strategy=strategy,refinement=refinement,post=post,recheck=recheck)
+
+    @staticmethod
+    def begin_authoring_round_d(ctx,router,ledger,policy,request,slots,*,key,expires_at,author_ref,enabled=False,before_dispatch=None,q2_mode='DUAL'):
         from .authoring_engine_d import begin_round
-        return begin_round(ctx,router,ledger,policy,request,slots,key=key,expires_at=expires_at,author_ref=author_ref,enabled=enabled,before_dispatch=before_dispatch)
+        return begin_round(ctx,router,ledger,policy,request,slots,key=key,expires_at=expires_at,author_ref=author_ref,enabled=enabled,before_dispatch=before_dispatch,q2_mode=q2_mode)
 
     @staticmethod
     def evaluate_authoring_round_d(ctx,round_,router,ledger,policy,*,intent,coverage,reviewers,enabled=False):
@@ -211,7 +216,52 @@ class PreCodeWizardApplicationService:
             return self._block(command,'GSDLC13C01_STRUCTURE_SCOPE_BLOCK','Active workspace scope is required to reconcile governed document namespaces.',metadata={'workspace_id':workspace_id})
         return self._reconcile_governed_parents(workspace_id=workspace_id,workspace_root=workspace_root)
 
-    def save_draft(self, *, stage_id: str, content: str, mode: str, actor: str, actor_role: str, session_principal: str, effective_roles: list[str], workspace_scopes: list[str], semantic_model: dict[str, Any] | None = None, model: str = "", regenerate: bool = False) -> CommandResult:
+    @staticmethod
+    def candidate_revision(row):
+        return _sha_bytes(json.dumps(row,sort_keys=True,ensure_ascii=False,separators=(',',':')).encode())
+
+    def abandon_draft(self, *, stage_id, expected, actor, actor_role, session_principal, effective_roles, workspace_scopes):
+        command='guided pre-code abandon draft'
+        identity=self._identity(actor,actor_role,session_principal,effective_roles)
+        if identity is not None:return identity
+        context=self._context()
+        if isinstance(context,CommandResult):return context
+        ws,target=context
+        if ws not in workspace_scopes or not isinstance(expected,dict) or expected.get('workspace_id')!=ws or expected.get('stage_id')!=stage_id:
+            return self._block(command,'DRAFT_ABANDON_SCOPE','El proyecto no coincide con la confirmación.')
+        state=self._load_state(ws)
+        registry=json.loads((self.root/'outputs/runtime/active_workspace_registry.json').read_bytes())
+        if expected.get('epoch')!=registry.get('epoch',0):return self._block(command,'DRAFT_ABANDON_STALE','El contexto activo cambió. Consulta el proyecto y confirma de nuevo.')
+        request_hash=_sha_bytes(json.dumps(expected,sort_keys=True,ensure_ascii=False).encode())
+        for entry in state.get('abandoned_candidates',[]):
+            if entry['request_sha256']==request_hash:
+                return self._pass(command,'DRAFT_ABANDON_REPLAY','Abandono ya registrado; no se repite.',entry['receipt'])
+        registry=json.loads((self.root/'outputs/runtime/active_workspace_registry.json').read_bytes())
+        row=self._stage_state(state,stage_id) if stage_id in self._stage_by_id else {}
+        if expected.get('confirmed') is not True or len(str(expected.get('reason','')).strip())<10 or expected.get('epoch')!=registry.get('epoch',0) or expected.get('stage_id')!=stage_id or expected.get('content_sha256')!=row.get('content_sha256') or expected.get('revision')!=self.candidate_revision(row):
+            return self._block(command,'DRAFT_ABANDON_STALE','Confirmación obsoleta: consulta el candidato actual; no se cambió nada.')
+        if row.get('status') not in ('DRAFT','FINDINGS') or row.get('execution_id') or row.get('plan_id') or row.get('approval_id') or row.get('upstream_revalidation_required') or row.get('source_revalidation_binding') or row.get('approved_sha256'):
+            return self._block(command,'DRAFT_ABANDON_LIFECYCLE','Sólo DRAFT/FINDINGS sin aplicar ni plan/approval pendiente. Conserva publicación o resuelve su autoridad antes de continuar.')
+        if not isinstance(row.get('content'),str) or _sha_bytes(row['content'].encode())!=row.get('content_sha256'):
+            return self._block(command,'DRAFT_ABANDON_INTEGRITY','El borrador no coincide con su hash; conservarlo y revisar su integridad antes de continuar.')
+        from .authoring_workspace_e import paths
+        from devpilot_core.policy.authoring_budget_e import DurableAuthoringBudget
+        act,db,_=paths(self.root,ws)
+        if db.exists():
+            a=json.loads(act.read_bytes());attempts=DurableAuthoringBudget(db,workspace=ws,cap=a['cap_micro_usd']).view()['attempts']
+            if any(x['status'] not in ('SETTLED','RELEASED') for x in attempts):
+                return self._block(command,'DRAFT_ABANDON_JOB_UNRESOLVED','Hay trabajo/reserva pendiente o incierta. Usa cancelación o conciliación en Recovery; no se libera costo comprometido.')
+        receipt={'schema':'PRE-CODE-DRAFT-ABANDON/1','workspace_id':ws,'stage_id':stage_id,'candidate_sha256':row['content_sha256'],'revision':expected['revision'],'request_sha256':request_hash,'actor':actor,'source_writes':0,'model_calls':0,'at':_now()}
+        entry={'request_sha256':request_hash,'receipt':receipt,'candidate':deepcopy(row),'semantic_snapshot':deepcopy(state.get('semantic_model'))}
+        state.setdefault('abandoned_candidates',[]).append(entry)
+        # Confirmed project facts stay in the semantic model. Its candidate inbox
+        # is detached by the new active row; the exact old model stays in history.
+        fresh=deepcopy(self._initial_state(ws)['stages'][stage_id]);fresh['updated_at']=_now()
+        fresh['abandoned_predecessor']=row['content_sha256'];state['stages'][stage_id]=fresh
+        state['updated_at']=_now();self._write_state(ws,state)
+        return self._pass(command,'DRAFT_ABANDONED','Borrador archivado; misma etapa lista para otro candidato, sin publicar.',receipt)
+
+    def save_draft(self, *, stage_id: str, content: str, mode: str, actor: str, actor_role: str, session_principal: str, effective_roles: list[str], workspace_scopes: list[str], semantic_model: dict[str, Any] | None = None, model: str = "", regenerate: bool = False, e_import_receipt: dict[str, Any] | None = None) -> CommandResult:
         command='guided pre-code save draft'
         context=self._context()
         if isinstance(context,CommandResult): return context
@@ -228,6 +278,7 @@ class PreCodeWizardApplicationService:
         if regenerate and (normalized_mode!='LOCAL_MODEL' or stage_id!='architecture' or content.strip()):
             return self._block(command,'R0303_REGENERATION_SCOPE_DENY','Regeneración segmentada explícita solo para Architecture local sin contenido enviado.')
         state=self._load_state(workspace_id)
+        stage=self._stage_descriptor(state,stage_id)
         adr_gate=self._adr_companion_gate(state=state,workspace_root=workspace_root,requested_stage_id=stage_id)
         if adr_gate is not None:return adr_gate
         current=self._current_stage(state)
@@ -236,6 +287,11 @@ class PreCodeWizardApplicationService:
         if current['stage_id'] != stage_id:
             return self._block(command,'GSDLC05E_STAGE_SKIP_BLOCK','Mandatory pre-code stages cannot be skipped.',metadata={'requested_stage':stage_id,'current_stage':current['stage_id']})
         row=self._stage_state(state,stage_id)
+        if row.get('upstream_revalidation_required'):return self._block(command,'UPSTREAM_SOURCE_REVALIDATION_REQUIRED','La fuente cambió. Conserva el artefacto anterior y prepara su sucesor gobernado antes de review/approval/apply/freeze.')
+        if (row.get('derivation') or {}).get('schema')=='IE-E-TRANSFER/1' and e_import_receipt is None:
+            return self._block(command,'E_NEW_CANDIDATE_QUALITY_REQUIRED','Una edición del candidato profesional exige nueva calidad vinculada a sus bytes; no hereda Q2.')
+        if row.get('status')!='MISSING' and str(row.get('mode'))!=normalized_mode:
+            return self._block(command,'DRAFT_MODE_CONFLICT','Existe otro candidato. Continúa con su modalidad o abandónalo explícitamente antes de crear otro.')
         derivation=None
         content=str(content or '')
         plan_invalidated=bool(row.get('plan_id') or row.get('approval_id'))
@@ -282,7 +338,7 @@ class PreCodeWizardApplicationService:
                     if stage_id=='architecture':
                         derivation['owner_revision']=persist_architecture_revision(self.root,workspace_id=workspace_id,provenance=derivation,content=content)
                     else:
-                        derivation['owner_revision']=persist_owner_revision(self.root,workspace_id=workspace_id,stage_id=stage_id,generation=derivation,content=content)
+                        derivation['owner_revision']=persist_owner_revision(self.root,workspace_id=workspace_id,stage_id=stage_id,generation=derivation,content=content,explicit_owner_action=True)
                 except ValueError as exc:
                     return self._block(command,str(exc),'No se pudo conservar revisión Markdown inmutable.')
             elif row.get('status') in {'MISSING','DRAFT','FINDINGS'} and not content.strip():
@@ -296,14 +352,14 @@ class PreCodeWizardApplicationService:
                     verified=[]; trusted_upstream={}
                     for source_id in ('product-vision','scope','requirements'):
                         source_row=self._stage_state(state,source_id)
-                        source_path=workspace_root/str(self._stage_by_id[source_id]['relative_path'])
+                        source_path=workspace_root/str(self._stage_descriptor(state,source_id)['relative_path'])
                         if source_row.get('status')!='FROZEN' or not source_path.is_file() or source_path.is_symlink():
                             return self._block(command,'R0303_UPSTREAM_NOT_FROZEN','Faltan artefactos upstream FROZEN verificados.')
                         source_bytes=source_path.read_bytes()
                         approved=str(source_row.get('approved_sha256') or '')
                         if not _SHA.fullmatch(approved) or _sha_bytes(source_bytes)!=approved:
                             return self._block(command,'R0303_UPSTREAM_HASH_DRIFT','El origen FROZEN cambió desde approval.')
-                        verified.append(TechnicalSource(stage=source_id,path=str(self._stage_by_id[source_id]['relative_path']),raw_bytes=source_bytes,expected_sha256=approved,lifecycle='FROZEN'))
+                        verified.append(TechnicalSource(stage=source_id,path=str(self._stage_descriptor(state,source_id)['relative_path']),raw_bytes=source_bytes,expected_sha256=approved,lifecycle='FROZEN'))
                         trusted_upstream[source_id]=_canonical_text(source_bytes.decode('utf-8-sig'))
                     project_yaml=workspace_root/'.devpilot/project.yaml'
                     if not project_yaml.is_file() or project_yaml.is_symlink():
@@ -353,7 +409,7 @@ class PreCodeWizardApplicationService:
                         if predecessor_sha and (not re.fullmatch(r'[0-9a-f]{64}',predecessor_sha) or _sha_text(str(row.get('content') or ''))!=predecessor_sha):
                             predecessor_sha=''
                         generated=generate_local_guided(self.root,workspace_id=workspace_id,
-                            workspace_root=workspace_root, stage_id=stage_id,model=model,
+                            workspace_root=workspace_root, stage_id=stage_id,model=model,explicit_owner_action=True,
                             predecessor_sha256=predecessor_sha,
                             previous_content=str(row.get('content') or '') if predecessor_sha else '')
                     except ValueError as exc:
@@ -385,7 +441,7 @@ class PreCodeWizardApplicationService:
             frozen_drift = False
             for source_id in ('product-vision','scope','requirements'):
                 source_row=self._stage_state(state,source_id)
-                source_path=workspace_root/str(self._stage_by_id[source_id]['relative_path'])
+                source_path=workspace_root/str(self._stage_descriptor(state,source_id)['relative_path'])
                 try:
                     if source_row.get('status')!='FROZEN' or not source_path.is_file() or source_path.is_symlink():
                         frozen_drift=True; continue
@@ -423,14 +479,21 @@ class PreCodeWizardApplicationService:
                 content,source_refs=derivation.get('upstream_refs') or derivation.get('source_refs') or [],
                 lifecycle='DRAFT')
         artifact_id='precode_'+hashlib.sha256(f"{workspace_id}|{stage_id}|{_sha_bytes(content.encode())}".encode()).hexdigest()[:24]
-        lifecycle_source='AGENT_ASSISTED' if normalized_mode in {'DEVPL_MOCK','LOCAL_MODEL'} else normalized_mode
+        if e_import_receipt is not None:
+            if normalized_mode!='IMPORT' or stage_id!='product-vision' or row.get('status')!='MISSING' or e_import_receipt.get('draft_sha256')!=_sha_bytes(content.encode()) or e_import_receipt.get('schema')!='IE-E-TRANSFER/1':
+                return self._block(command,'E_TRANSFER_INVALID','Invalid server-bound E candidate transfer.')
+            derivation=deepcopy(e_import_receipt)
+        lifecycle_source='AGENT_ASSISTED' if normalized_mode in {'DEVPL_MOCK','LOCAL_MODEL'} or e_import_receipt is not None else normalized_mode
         draft=self.lifecycle.create_draft(
             artifact_id=artifact_id,relative_path=str(stage['relative_path']),content=content,source_type=lifecycle_source,
             base_commit=self._base_commit(workspace_root),actor=actor,actor_role=actor_role,session_principal=session_principal,
-            reviewer=actor,reviewer_role=actor_role,source_label='DevPilot local model candidate / Owner-reviewed' if normalized_mode=='LOCAL_MODEL' else ('DevPilot deterministic local proposal / Owner-reviewed' if normalized_mode=='DEVPL_MOCK' else f'GSDLC-05-E {normalized_mode} browser DRAFT'),
-            source_reference=f'pre-code:{workspace_id}:{stage_id}:{normalized_mode.lower()}',
+            reviewer=actor,reviewer_role=actor_role,source_label='DevPilot E candidate / deterministic DRAFT envelope' if e_import_receipt is not None else 'DevPilot local model candidate / Owner-reviewed' if normalized_mode=='LOCAL_MODEL' else ('DevPilot deterministic local proposal / Owner-reviewed' if normalized_mode=='DEVPL_MOCK' else f'GSDLC-05-E {normalized_mode} browser DRAFT'),
+            source_reference='authoring-e:'+e_import_receipt['binding'] if e_import_receipt is not None else f'pre-code:{workspace_id}:{stage_id}:{normalized_mode.lower()}',
         )
         if not draft.ok:return draft
+        if row.get('source_revalidation_binding'):
+            draft.data['artifact']['artifact_id']=row['artifact']['artifact_id']
+            draft.data['artifact']['provenance']['artifact_version']=row['artifact']['provenance']['artifact_version']
         row.update({'status':'DRAFT','mode':normalized_mode,'content':content,'content_sha256':_sha_bytes(content.encode()),'base_sha256':base_sha,'artifact':draft.data['artifact'],'derivation':derivation,'review_id':None,'plan_id':None,'plan_hash':None,'diff':None,'execution_id':None,'approval_id':None,'approved_sha256':None,'findings':[],'validation':{},'updated_at':_now()})
         state['status']='IN_PROGRESS'; state['updated_at']=_now(); self._write_state(workspace_id,state)
         if plan_invalidated:
@@ -450,6 +513,7 @@ class PreCodeWizardApplicationService:
         current=self._current_stage(state)
         if current is None or current['stage_id']!=stage_id:return self._block(command,'GSDLC05E_STAGE_SKIP_BLOCK','Only the current mandatory stage can enter review.')
         row=self._stage_state(state,stage_id)
+        if row.get('upstream_revalidation_required'):return self._block(command,'UPSTREAM_SOURCE_REVALIDATION_REQUIRED','La fuente cambió. Conserva el artefacto anterior y prepara su sucesor gobernado antes de review/approval/apply/freeze.')
         if stage_id=='architecture' and row.get('mode')=='LOCAL_MODEL' and not self._technology_binding_valid(state,row):
             return self._block(command,'R0304_TECH_RECONCILIATION_REQUIRED',
                 'Genera Technology Options con modelo local, selecciona una opción, genera ADR y concilia Architecture antes de validar.')
@@ -471,7 +535,7 @@ class PreCodeWizardApplicationService:
             source_text={}
             for source_id in ('product-vision','scope','requirements'):
                 frozen=self._stage_state(state,source_id)
-                path=workspace_root/str(self._stage_by_id[source_id]['relative_path'])
+                path=workspace_root/str(self._stage_descriptor(state,source_id)['relative_path'])
                 if (frozen.get('status')!='FROZEN' or not path.is_file() or path.is_symlink()
                         or _sha_bytes(path.read_bytes()) != frozen.get('approved_sha256')):
                     return self._block(command,'R0303_REVIEW_UPSTREAM_DRIFT','No se puede revisar Architecture con upstream cambiado.')
@@ -511,7 +575,7 @@ class PreCodeWizardApplicationService:
                 from .r02_07_semantic import _read_frozen, _sha
                 try:
                     scope_hash,_=_read_frozen(self.root,workspace_id,'scope')
-                    scope_file=workspace_root/'docs/00_product/mvp_scope.md'
+                    scope_file=workspace_root/self._stage_descriptor(state,'scope')['relative_path']
                     if scope_file.is_symlink() or not scope_file.is_file():raise ValueError('scope_unavailable')
                     scope_blob=scope_file.read_bytes()
                     if _sha(scope_blob)!=scope_hash:raise ValueError('scope_drift')
@@ -527,7 +591,7 @@ class PreCodeWizardApplicationService:
         if str(row.get('mode') or '')=='DEVPL_MOCK':
             model=state.get('semantic_model') if isinstance(state.get('semantic_model'),dict) else None
             if stage_id in C02_STAGES:
-                req_stage=self._stage_by_id['requirements']; req_path=workspace_root/str(req_stage['relative_path'])
+                req_stage=self._stage_descriptor(state,'requirements'); req_path=workspace_root/str(req_stage['relative_path'])
                 requirements_text=_canonical_text(req_path.read_text(encoding='utf-8')) if req_path.is_file() else ''
                 technical_findings=validate_technical_artifact(stage_id,str(row.get('content') or ''),requirements_text)
                 if technical_findings:
@@ -541,7 +605,7 @@ class PreCodeWizardApplicationService:
                     findings.extend(Finding(str(item.get('id') or 'SEMANTIC_QUALITY_DETAIL_BLOCK'),str(item.get('message') or 'Semantic quality finding.'),Severity.BLOCK,metadata={k:v for k,v in item.items() if k not in {'id','message'}}) for item in semantic_findings)
                     return CommandResult(command,False,ExitCode.BLOCK,'Semantic quality gate blocked review before an approval-ready plan could be created.',data={},findings=findings)
         # A corrected draft always starts a new lifecycle record; persisted row artifact is DRAFT.
-        result=self.reviews.start_runtime_draft(source_kind=str(row.get('mode') or 'MANUAL'),source_ref=f'pre-code:{workspace_id}:{stage_id}',artifact=deepcopy(row['artifact']),relative_path=str(self._stage_by_id[stage_id]['relative_path']),content=str(row.get('content') or ''),base_sha=str(row.get('base_sha256') or ZERO_SHA256),actor=actor,actor_role=actor_role,session_principal=session_principal)
+        result=self.reviews.start_runtime_draft(source_kind=str(row.get('mode') or 'MANUAL'),source_ref=f'pre-code:{workspace_id}:{stage_id}',artifact=deepcopy(row['artifact']),relative_path=str(self._stage_descriptor(state,stage_id)['relative_path']),content=str(row.get('content') or ''),base_sha=str(row.get('base_sha256') or ZERO_SHA256),actor=actor,actor_role=actor_role,session_principal=session_principal)
         review=(result.data or {}).get('review') if isinstance(result.data,dict) else None
         if isinstance(review,dict):
             row['review_id']=review.get('review_id'); row['status']=str(review.get('status') or 'FINDINGS'); row['findings']=list(review.get('findings') or []); row['validation']=dict(review.get('validation') or {}); row['updated_at']=_now()
@@ -563,6 +627,7 @@ class PreCodeWizardApplicationService:
         state=self._load_state(workspace_id); current=self._current_stage(state)
         if current is None or current['stage_id']!=stage_id:return self._block(command,'GSDLC05E_STAGE_SKIP_BLOCK','Only current stage can request approval.')
         row=self._stage_state(state,stage_id)
+        if row.get('upstream_revalidation_required'):return self._block(command,'UPSTREAM_SOURCE_REVALIDATION_REQUIRED','La fuente cambió. Conserva el artefacto anterior y prepara su sucesor gobernado antes de review/approval/apply/freeze.')
         if stage_id=='architecture' and row.get('mode')=='LOCAL_MODEL' and not self._technology_binding_valid(state,row):
             return self._block(command,'R0304_TECH_APPROVAL_BINDING_BLOCK','El plan Architecture no incluye una elección L/ADR actual y verificable. No reutilices un plan anterior.')
         if row.get('status')!='APPROVAL_REQUIRED' or not row.get('plan_id') or not row.get('plan_hash'):
@@ -591,6 +656,7 @@ class PreCodeWizardApplicationService:
         state=self._load_state(workspace_id); current=self._current_stage(state)
         if current is None or current['stage_id']!=stage_id:return self._block(command,'GSDLC05E_STAGE_SKIP_BLOCK','Only current stage can be applied.')
         row=self._stage_state(state,stage_id)
+        if row.get('upstream_revalidation_required'):return self._block(command,'UPSTREAM_SOURCE_REVALIDATION_REQUIRED','La fuente cambió. Conserva el artefacto anterior y prepara su sucesor gobernado antes de review/approval/apply/freeze.')
         if stage_id=='architecture' and row.get('mode')=='LOCAL_MODEL' and not self._technology_binding_valid(state,row):
             return self._block(command,'R0304_TECH_APPLY_BINDING_BLOCK','Architecture/Technology/ADR cambió desde el plan; preparar una revisión sucesora.')
         required=['plan_id','plan_hash','approval_id','review_id']
@@ -612,8 +678,13 @@ class PreCodeWizardApplicationService:
         identity=self._identity(actor,actor_role,session_principal,effective_roles)
         if identity is not None:return identity
         state=self._load_state(workspace_id); current=self._current_stage(state)
+        existing=state.get('stages',{}).get(stage_id,{})
+        if existing.get('status')=='FROZEN' and not existing.get('upstream_revalidation_required') and existing.get('review_id')==review_id and existing.get('execution_id')==execution_id:
+            if existing.get('source_revalidation_binding'):self._publish_successor_reference(workspace_id,state,stage_id)
+            return self._pass(command,'GSDLC05E_FREEZE_IDEMPOTENT','Exact frozen receipt already committed.',{'pre_code':self._projection(state,workspace_id,workspace_root,effective_roles,workspace_scopes)})
         if current is None or current['stage_id']!=stage_id:return self._block(command,'GSDLC05E_STAGE_SKIP_BLOCK','Only the current mandatory stage can be frozen.')
         row=self._stage_state(state,stage_id)
+        if row.get('upstream_revalidation_required'):return self._block(command,'UPSTREAM_SOURCE_REVALIDATION_REQUIRED','La fuente cambió. Conserva el artefacto anterior y prepara su sucesor gobernado antes de review/approval/apply/freeze.')
         if stage_id=='architecture' and row.get('mode')=='LOCAL_MODEL' and not self._technology_binding_valid(state,row):
             return self._block(command,'R0304_TECH_FREEZE_BINDING_BLOCK','No congelar Architecture con decisiones tecnológicas no conciliadas.')
         if row.get('status') != 'APPLIED':
@@ -625,6 +696,8 @@ class PreCodeWizardApplicationService:
         review=dict((result.data or {}).get('review') or {})
         if review.get('status')!='FROZEN':return self._block(command,'GSDLC05E_FREEZE_POSTCONDITION_BLOCK','Artifact review did not reach FROZEN.')
         row.update({'status':'FROZEN','execution_id':execution_id,'approval_id':review.get('approval_id'),'approved_sha256':review.get('approved_sha256'),'artifact':review.get('artifact'),'content':None,'updated_at':_now()})
+        if row.get('source_revalidation_binding'):
+            row['active_pointer']={'relative_path':row['effective_relative_path'],'sha256':row['approved_sha256'],'artifact_id':row['artifact']['artifact_id'],'review_id':review_id,'execution_id':execution_id}
         self._append_trace(workspace_id,{'event':'STAGE_FROZEN','stage_id':stage_id,'order':current['order'],'actor':actor,'actor_role':actor_role,'relative_path':current['relative_path'],'review_id':review_id,'execution_id':execution_id,'approval_id':review.get('approval_id'),'approved_sha256':review.get('approved_sha256'),'at':_now()})
         next_stage=self._current_stage(state)
         if next_stage is None:
@@ -635,6 +708,8 @@ class PreCodeWizardApplicationService:
         else:
             state['status']='IN_PROGRESS'
         state['updated_at']=_now(); self._write_state(workspace_id,state)
+        if row.get('source_revalidation_binding'):
+            self._publish_successor_reference(workspace_id,state,stage_id)
         projection=self._projection(state,workspace_id,workspace_root,effective_roles,workspace_scopes)
         return self._pass(command,'GSDLC05E_STAGE_FROZEN_PASS','Stage frozen through approval-bound apply; wizard advanced without skip.',{'pre_code':projection,'review':review})
 
@@ -658,7 +733,7 @@ class PreCodeWizardApplicationService:
             row=self._stage_state(state,stage_id)
             if row.get('status')!='FROZEN':
                 return self._block(command,'GSDLC13C01_RETEST_FROZEN_REQUIRED_BLOCK','C-01 retest reopen requires all three prior C-01 stages to be FROZEN.',metadata={'stage_id':stage_id,'status':row.get('status')})
-            stage=self._stage_by_id[stage_id]; target=workspace_root/str(stage['relative_path'])
+            stage=self._stage_descriptor(state,stage_id); target=workspace_root/str(stage['relative_path'])
             approved=str(row.get('approved_sha256') or '')
             actual=_sha_bytes(target.read_bytes()) if target.is_file() else ''
             if not _SHA.fullmatch(approved) or actual!=approved:
@@ -977,7 +1052,7 @@ class PreCodeWizardApplicationService:
         frozen={}
         for source_id in ('product-vision','scope','requirements'):
             row=self._stage_state(state,source_id)
-            target=workspace_root/str(self._stage_by_id[source_id]['relative_path'])
+            target=workspace_root/str(self._stage_descriptor(state,source_id)['relative_path'])
             approved=str(row.get('approved_sha256') or '')
             if (row.get('status')!='FROZEN' or not _SHA.fullmatch(approved)
                     or not target.is_file() or target.is_symlink()
@@ -1173,7 +1248,7 @@ class PreCodeWizardApplicationService:
         proofs={}; accepts={}
         for stage_id,typ in stages:
             row=self._stage_state(state,stage_id)
-            path=(workspace_root/str(self._stage_by_id[stage_id]['relative_path'])).resolve()
+            path=(workspace_root/str(self._stage_descriptor(state,stage_id)['relative_path'])).resolve()
             if not path.is_relative_to(workspace_root.resolve()) or not path.is_file():
                 continue
             bytes_now=path.read_bytes()
@@ -1188,16 +1263,20 @@ class PreCodeWizardApplicationService:
                 # Do not construct a trusted proof for an invalid state.
                 proofs[typ]=FrozenProof('0'*64,'pre-code-runtime:HASH_DRIFT')
         return self.profiles.evaluate_product_definition(workspace_root,ProductDefinitionInput(
-            frozen=proofs,semantic_acceptance=accepts))
+            frozen=proofs,semantic_acceptance=accepts,paths={typ:self._stage_descriptor(state,stage)['relative_path'] for stage,typ in stages}))
 
     def _readiness_payload(self,state:dict[str,Any],workspace_id:str,workspace_root:Path,*,miasi:dict[str,Any]|None=None)->dict[str,Any]:
         blockers=[]; artifacts=[]
+        for stage_id,row in state.get('stages',{}).items():
+            if row.get('upstream_revalidation_required'):
+                blockers.append({'stage_id':stage_id,'status':'STALE_REVALIDATION_REQUIRED','reason':'Una fuente activa cambió; el FROZEN histórico se conserva y requiere sucesor gobernado.'})
         miasi=miasi or self._miasi_payload(workspace_id)
         miasi_gate=str(miasi.get('gate_status') or 'BLOCK').upper()
         miasi_required_now=self._current_stage(state) is None
         if miasi_gate!='PASS' and (miasi_gate!='DEFERRED' or miasi_required_now):
             blockers.append({'stage_id':'miasi-applicability','status':str(miasi.get('status') or 'REVIEW_REQUIRED'),'reason':'MIASI gate must PASS at strict pre-code readiness; before that checkpoint missing context is DEFERRED','reason_codes':list(miasi.get('reason_codes') or [])})
         for stage in self._stages:
+            stage=self._stage_descriptor(state,stage['stage_id'])
             row=self._stage_state(state,stage['stage_id']); target=(workspace_root/stage['relative_path']).resolve(); status=str(row.get('status') or 'MISSING'); actual_sha=_sha_bytes(target.read_bytes()) if target.is_file() else None
             expected=str(row.get('approved_sha256') or '') or None
             profile_ok=False; profile_findings=[]
@@ -1283,7 +1362,33 @@ class PreCodeWizardApplicationService:
         if not p.is_file():return self._initial_state(workspace_id)
         try: data=json.loads(p.read_text(encoding='utf-8'))
         except Exception:return self._initial_state(workspace_id)
-        return data if data.get('schema_id')=='devpilot.gsdlc05e.pre_code_state.v1' and data.get('workspace_id')==workspace_id else self._initial_state(workspace_id)
+        if data.get('schema_id')!='devpilot.gsdlc05e.pre_code_state.v1' or data.get('workspace_id')!=workspace_id:return self._initial_state(workspace_id)
+        engineering=self.root/'outputs/workspaces'/workspace_id/'engineering_state.json'
+        if engineering.is_file():
+            record=json.loads(engineering.read_text(encoding='utf-8'));revalidation=record.get('revalidation',{})
+            if revalidation.get('status') in ('REQUIRED','IN_PROGRESS','RESOLVED'):
+                from .pre_code_authority import source_binding,STAGE_TYPES
+                binding=source_binding(self.root,revalidation)
+                affected=set(revalidation.get('impact',{}).get('affected_artifact_types',[]))
+                for stage_id,row in data.get('stages',{}).items():
+                    if (stage_id in affected or STAGE_TYPES.get(stage_id) in affected) and row.get('status')!='MISSING':
+                        row['upstream_revalidation_required']=row.get('source_revalidation_binding')!=binding
+                        for upstream,expected in row.get('successor_upstream',{}).items():
+                            actual=data['stages'][upstream]
+                            if actual.get('status')!='FROZEN' or actual.get('approved_sha256')!=expected or actual.get('upstream_revalidation_required'):row['upstream_revalidation_required']=True
+                # Detect source tampering during review/apply as well as a
+                # properly registered source successor. No stale approval flows.
+                context=self.documents.context_resolver.resolve()
+                if context.valid and context.active_workspace_id==workspace_id:
+                    for source in record.get('artifacts',[]):
+                        if source.get('artifact_id') not in revalidation.get('current_authorized_sources',{}):continue
+                        path=context.active_workspace_root/str(source['source_ref'])
+                        valid=path.resolve().is_relative_to(context.active_workspace_root.resolve()) and not path.is_symlink() and path.is_file() and _sha_bytes(path.read_bytes())==source.get('fingerprint')
+                        if not valid:
+                            for stage_id,row in data['stages'].items():
+                                if stage_id in affected or STAGE_TYPES.get(stage_id) in affected:row['upstream_revalidation_required']=True
+                data['upstream_revalidation']=revalidation
+        return data
     def _write_state(self,workspace_id:str,state:dict[str,Any])->None:
         p=self._state_path(workspace_id); p.parent.mkdir(parents=True,exist_ok=True); tmp=p.with_suffix('.tmp')
         with self._lock:
@@ -1292,9 +1397,30 @@ class PreCodeWizardApplicationService:
         p=self._trace_path(workspace_id); p.parent.mkdir(parents=True,exist_ok=True)
         with self._lock:
             with p.open('a',encoding='utf-8',newline='\n') as f: f.write(json.dumps(event,sort_keys=True,ensure_ascii=False)+'\n')
+    def _publish_successor_reference(self,workspace_id,state,stage_id):
+        from dataclasses import replace
+        from .authoring_workspace_e import WorkspaceEngineeringStateRepository,legacy
+        from .pre_code_authority import STAGE_TYPES,source_binding
+        repo=WorkspaceEngineeringStateRepository(self.root,registry_path=legacy.REG);engineering=repo.load(workspace_id)
+        row=state['stages'][stage_id];binding=source_binding(self.root,engineering.revalidation)
+        if row.get('source_revalidation_binding')!=binding:raise ValueError('PRE_CODE_SUCCESSOR_SOURCE_STALE')
+        artifact={'artifact_id':STAGE_TYPES.get(stage_id,stage_id),'artifact_type':STAGE_TYPES.get(stage_id,stage_id),'lifecycle':'FROZEN','source_ref':row['effective_relative_path'],'fingerprint':row['approved_sha256'],'authority_rank':80,'namespace':'project','evidence_refs':['APPROVAL:'+str(row['approval_id']),'EXECUTION:'+str(row['execution_id'])]}
+        prior=tuple(r for r in engineering.artifacts if r.get('artifact_id')!=artifact['artifact_id'])
+        affected=set(engineering.revalidation.get('impact',{}).get('affected_artifact_types',[]))
+        present=[r for sid,r in state['stages'].items() if (sid in affected or STAGE_TYPES.get(sid) in affected) and r.get('status')!='MISSING']
+        complete=all(r.get('status')=='FROZEN' and r.get('source_revalidation_binding')==binding and not r.get('upstream_revalidation_required') for r in present)
+        revalidation={**engineering.revalidation,'status':'RESOLVED' if complete else 'IN_PROGRESS','completed_stage_ids':[sid for sid,r in state['stages'].items() if r.get('status')=='FROZEN' and r.get('source_revalidation_binding')==binding]}
+        if artifact in engineering.artifacts and revalidation==engineering.revalidation:return
+        repo.save(replace(engineering,sequence=engineering.sequence+1,artifacts=prior+(artifact,),source_fingerprints=tuple(r for r in engineering.source_fingerprints if r.get('source_ref')!=artifact['source_ref'])+({'source_ref':artifact['source_ref'],'sha256':artifact['fingerprint']},),revalidation=revalidation),expected_sequence=engineering.sequence)
+
+    def _stage_descriptor(self,state,stage_id):
+        from .pre_code_authority import stage_path
+        stage=dict(self._stage_by_id[stage_id]);stage['relative_path']=stage_path(state,stage_id,stage['relative_path']);return stage
+
     def _current_stage(self,state:dict[str,Any])->dict[str,Any]|None:
         for stage in self._stages:
-            if str(self._stage_state(state,stage['stage_id']).get('status') or 'MISSING')!='FROZEN':return stage
+            row=self._stage_state(state,stage['stage_id'])
+            if row.get('upstream_revalidation_required') or str(row.get('status') or 'MISSING')!='FROZEN':return self._stage_descriptor(state,stage['stage_id'])
         return None
     @staticmethod
     def _stage_state(state:dict[str,Any],stage_id:str)->dict[str,Any]: return state['stages'][stage_id]
@@ -1329,8 +1455,24 @@ class PreCodeWizardApplicationService:
 
     @staticmethod
     def _public_stage(row:dict[str,Any],stage:dict[str,Any])->dict[str,Any]:
-        return {'candidate_content_binding':PreCodeWizardApplicationService._candidate_content_binding(row),
-                'stage_id':stage['stage_id'],'order':stage['order'],'label':stage['label'],'relative_path':stage['relative_path'],'profile_id':stage['profile_id'],'advisor_step':stage['advisor_step'],'allowed_modes':list(stage['allowed_modes']),'status':row.get('status'),'mode':row.get('mode'),'content_sha256':row.get('content_sha256'),'base_sha256':row.get('base_sha256'),'draft_content':row.get('content') if row.get('status') in {'DRAFT','FINDINGS','APPROVAL_REQUIRED'} else None,'derivation':{k:v for k,v in row['derivation'].items() if k!='ie_i02'} if isinstance(row.get('derivation'),dict) else None,'review_id':row.get('review_id'),'plan_id':row.get('plan_id'),'plan_hash':row.get('plan_hash'),'diff':row.get('diff'),'execution_id':row.get('execution_id'),'approval_id':row.get('approval_id'),'approved_sha256':row.get('approved_sha256'),'findings':list(row.get('findings') or []),'validation':dict(row.get('validation') or {})}
+        return {'candidate_revision':PreCodeWizardApplicationService.candidate_revision(row),'upstream_revalidation_required':bool(row.get('upstream_revalidation_required')),'candidate_content_binding':PreCodeWizardApplicationService._candidate_content_binding(row),
+                'stage_id':stage['stage_id'],'order':stage['order'],'label':stage['label'],'relative_path':row.get('effective_relative_path',stage['relative_path']),'profile_id':stage['profile_id'],'advisor_step':stage['advisor_step'],'allowed_modes':list(stage['allowed_modes']),'status':row.get('status'),'mode':row.get('mode'),'content_sha256':row.get('content_sha256'),'base_sha256':row.get('base_sha256'),'draft_content':row.get('content') if row.get('status') in {'DRAFT','FINDINGS','APPROVAL_REQUIRED'} else None,'derivation':{k:v for k,v in row['derivation'].items() if k!='ie_i02'} if isinstance(row.get('derivation'),dict) else None,'review_id':row.get('review_id'),'plan_id':row.get('plan_id'),'plan_hash':row.get('plan_hash'),'diff':row.get('diff'),'execution_id':row.get('execution_id'),'approval_id':row.get('approval_id'),'approved_sha256':row.get('approved_sha256'),'findings':list(row.get('findings') or []),'validation':dict(row.get('validation') or {})}
+    def _active_business_need(self,workspace_id,workspace_root,metadata):
+        return self._active_intake_value(workspace_id,workspace_root,'business-need',str(metadata.get('business_need') or '')).strip()
+
+    def _active_intake_value(self,workspace_id,workspace_root,artifact_type,default=''):
+        path=self.root/'outputs/workspaces'/workspace_id/'engineering_state.json'
+        if path.is_file():
+            record=json.loads(path.read_bytes())
+            rows=[r for r in record.get('artifacts',[]) if r.get('artifact_id')==artifact_type]
+            if rows:
+                row=rows[0];p=workspace_root/row['source_ref']
+                from devpilot_core.validation.authoring_identity import _physical_d_path
+                _physical_d_path(p)
+                if row.get('lifecycle')!='FROZEN' or row.get('authority_rank',0)<80 or p.is_symlink() or not p.resolve().is_relative_to(workspace_root.resolve()) or not p.is_file() or _sha_bytes(p.read_bytes())!=row.get('fingerprint'):raise ValueError('PRE_CODE_INTAKE_AUTHORITY_DRIFT')
+                return p.read_bytes().decode('utf-8')
+        return default
+
     def _ensure_semantic_model(self, *, stage_id: str, workspace_id: str, workspace_root: Path, state: dict[str, Any], submitted: dict[str, Any] | None) -> dict[str, Any] | CommandResult:
         command='guided pre-code semantic model'
         existing=state.get('semantic_model') if isinstance(state.get('semantic_model'),dict) else None
@@ -1350,12 +1492,17 @@ class PreCodeWizardApplicationService:
         if not project_file.is_file():
             return self._block(command,'GSDLC13C01_PROJECT_CONTEXT_BLOCK','Project context is missing; Semantic Model cannot be grounded.')
         metadata=parse_project_yaml_metadata(project_file)
-        need=str(metadata.get('business_need') or '').strip()
+        need=self._active_business_need(workspace_id,workspace_root,metadata)
         constraints=dict(metadata.get('project_constraints') or {}) if isinstance(metadata.get('project_constraints'),dict) else {}
         model_policy=dict(metadata.get('model_policy') or {}) if isinstance(metadata.get('model_policy'),dict) else {}
         project_text=_canonical_text(project_file.read_text(encoding='utf-8'))
+        source_ref='.devpilot/project.yaml';source_hash=_sha_text(project_text)
+        engineering=self.root/'outputs/workspaces'/workspace_id/'engineering_state.json'
+        if engineering.is_file():
+            source=next((r for r in json.loads(engineering.read_bytes()).get('artifacts',[]) if r.get('artifact_id')=='business-need'),None)
+            if source:source_ref=source['source_ref'];source_hash=source['fingerprint']
         if existing is None:
-            candidate=build_candidate_model(workspace_id=workspace_id,business_need=need,source_ref='.devpilot/project.yaml',source_sha256=_sha_text(project_text),constraints=constraints,model_policy=model_policy)
+            candidate=build_candidate_model(workspace_id=workspace_id,business_need=need,source_ref=source_ref,source_sha256=source_hash,constraints=constraints,model_policy=model_policy)
             existing=prepare_draft_first_model(candidate)
             state['semantic_model']=existing; state['status']='IN_PROGRESS'; state['updated_at']=_now(); self._write_state(workspace_id,state)
             self._append_trace(workspace_id,{'event':'SEMANTIC_MODEL_PREPARED_DRAFT_FIRST','semantic_model_sha256':existing['semantic_model_sha256'],'at':_now()})
@@ -1378,15 +1525,23 @@ class PreCodeWizardApplicationService:
             return self._block(command,'GSDLC13C01_PROJECT_CONTEXT_BLOCK','Project context is missing; deterministic proposal cannot be grounded.')
         project_text=_canonical_text(project_file.read_text(encoding='utf-8'))
         metadata=parse_project_yaml_metadata(project_file)
-        need=str(metadata.get('business_need') or '').strip()
+        need=self._active_business_need(workspace_id,workspace_root,metadata)
         name=str(metadata.get('project_name') or metadata.get('project_id') or workspace_id).strip()
         project_id=str(metadata.get('project_id') or workspace_id).strip()
         constraints=dict(metadata.get('project_constraints') or {}) if isinstance(metadata.get('project_constraints'),dict) else {}
+        owner_text=self._active_intake_value(workspace_id,workspace_root,'owner-constraints')
+        if owner_text:constraints['owner_text']=owner_text
         model_policy=dict(metadata.get('model_policy') or {}) if isinstance(metadata.get('model_policy'),dict) else {}
         if len(need)<20:
             return self._block(command,'GSDLC13C01_BUSINESS_NEED_BLOCK','Persisted business need is missing or too short for governed derivation.')
         document_date=self._project_document_date(workspace_root)
         refs=[{'path':'.devpilot/project.yaml','sha256':_sha_text(project_text),'kind':'project-context'}]
+        engineering=self.root/'outputs/workspaces'/workspace_id/'engineering_state.json'
+        if engineering.is_file():
+            for source in json.loads(engineering.read_bytes()).get('artifacts',[]):
+                if source.get('artifact_id') in ('business-need','owner-constraints','project-context'):
+                    self._active_intake_value(workspace_id,workspace_root,source['artifact_id'])
+                    refs.append({'path':source['source_ref'],'sha256':source['fingerprint'],'kind':'owner-intake'})
         upstream:dict[str,str]={}
         verified_technical_sources: list[TechnicalSource] = []
         required_upstream={
@@ -1399,7 +1554,7 @@ class PreCodeWizardApplicationService:
             'traceability':('product-vision','scope','requirements','architecture','security','test-strategy'),
         }[stage_id]
         for source_id in required_upstream:
-            source_stage=self._stage_by_id[source_id]
+            source_stage=self._stage_descriptor(state,source_id)
             source_row=self._stage_state(state,source_id)
             if source_row.get('status')!='FROZEN':
                 return self._block(command,'GSDLC13C01_PREVIOUS_STAGE_REQUIRED_BLOCK','Required governed upstream stage must be FROZEN before derivation.',metadata={'required_stage':source_id})
@@ -1461,7 +1616,7 @@ class PreCodeWizardApplicationService:
         }
         canonical_json=json.dumps(canonical_input,sort_keys=True,separators=(',',':'),ensure_ascii=False)
         artifact_type=artifact_type_for_stage(stage_id)
-        profile=self.profiles.select(self.root/str(self._stage_by_id[stage_id]['relative_path']))
+        profile=self.profiles.select(self.root/str(self._stage_descriptor(state,stage_id)['relative_path']))
         dependency_profile=select_product_definition_dependency_profile(self.root,artifact_type)
         upstream_hashes={str(row['path']):str(row['sha256']) for row in refs}
         request=GenerationRequest(
@@ -1553,7 +1708,7 @@ class PreCodeWizardApplicationService:
             f'- Baseline de modelos: {baseline}.',
             f'- Modelo local: {local_model}.',
             f'- API externa: {external_api}.',
-        ]
+        ]+(['', 'Restricciones declaradas por el Owner (texto literal):',str(constraints['owner_text'])] if constraints.get('owner_text') else [])
 
     def _proposal_markdown(self, *, stage_id: str, workspace_id: str, project_name: str, business_need: str, document_date: str, constraints: dict[str,Any], model_policy: dict[str,Any], upstream: dict[str,str], semantic_model: dict[str,Any]) -> str:
         doc_id=f"{workspace_id.upper().replace('-', '_')}_{stage_id.upper().replace('-', '_')}"
@@ -1730,3 +1885,28 @@ class PreCodeWizardApplicationService:
     def _pass(command:str,fid:str,message:str,data:dict[str,Any])->CommandResult:return CommandResult(command,True,ExitCode.PASS,message,data=data,findings=[Finding(fid,message,Severity.INFO)])
     @staticmethod
     def _block(command:str,fid:str,message:str,metadata:dict[str,Any]|None=None)->CommandResult:return CommandResult(command,False,ExitCode.BLOCK,message,data={},findings=[Finding(fid,message,Severity.BLOCK,metadata=metadata or {})])
+
+
+def _serialize_candidate_transition(method):
+    @wraps(method)
+    def guarded(self,**kwargs):
+        from devpilot_core.workspace.runtime_fence import runtime_fence
+        context=self._context()
+        if isinstance(context,CommandResult):return context
+        ws,_=context
+        try:
+            with runtime_fence(self.root,name='context'):
+                with runtime_fence(self.root,exclusive=True,name='authoring-'+_sha_bytes(ws.encode())[:24]):
+                    expected=kwargs.pop('_expected_candidate',None)
+                    if expected is not None:
+                        row=self._stage_state(self._load_state(ws),kwargs.get('stage_id'))
+                        if expected.get('workspace_id')!=ws or expected.get('revision')!=self.candidate_revision(row) or expected.get('content_sha256')!=row.get('content_sha256'):
+                            return self._block('guided pre-code','CANDIDATE_STALE','El candidato cambió; recarga antes de revisar.')
+                    return method(self,**kwargs)
+        except RuntimeError as exc:
+            if str(exc)!='WORKSPACE_BUSY_CROSS_PROCESS':raise
+            return self._block('guided pre-code','CANDIDATE_BUSY','Otra transición está en curso. Consulta el estado; no se repitió la operación.')
+    return guarded
+
+for _transition in ('save_draft','start_review','request_approval','apply','freeze','abandon_draft'):
+    setattr(PreCodeWizardApplicationService,_transition,_serialize_candidate_transition(getattr(PreCodeWizardApplicationService,_transition)))

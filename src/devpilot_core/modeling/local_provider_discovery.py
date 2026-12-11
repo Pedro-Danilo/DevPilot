@@ -21,6 +21,7 @@ class LocalProviderDiscoveryOptions:
     probe: bool = False
     provider_ids: tuple[str, ...] = LOCAL_PROVIDER_IDS_V2
     probe_timeout_seconds: float | None = None
+    include_model_capabilities: bool = False
 
 
 class LocalProviderDiscoveryService:
@@ -86,7 +87,12 @@ class LocalProviderDiscoveryService:
         return CommandResult(command='model local-discovery', ok=not blocking, exit_code=ExitCode.PASS if not blocking else ExitCode.BLOCK, message='Local provider discovery passed.' if not blocking else 'Local provider discovery blocked.', data={'summary': summary, 'report': payload}, findings=findings)
 
     def _row(self, provider_id: str, findings: list[Finding]) -> dict[str, Any]:
-        config = self.registry.get(provider_id)
+        config, discovery_opt_in = self.registry.discovery_config(provider_id) if provider_id!='ollama' else (self.registry.local_authoring_config(validate=False),False)
+        document_operation_allowed=False;document_denial=None
+        if provider_id=='ollama':
+            try:config=self.registry.local_authoring_config();document_operation_allowed=True
+            except ValueError as exc:document_denial=str(exc)
+            discovery_opt_in=bool((self.registry.used_example or self.registry.source_path=='built-in-defaults') and (self.root/'outputs/settings/local_discovery_opt_in.json').is_file())
         if config is None:
             decision = self.policy.evaluate(provider_id, None)
             findings.append(
@@ -125,7 +131,7 @@ class LocalProviderDiscoveryService:
         probe_attempted = False
         probe_status = 'not-requested'
         error_type = None
-        if self.options.probe and decision.ok and not self.registry.used_example and self.registry.source_path != "built-in-defaults":
+        if self.options.probe and decision.ok and (provider_id!='ollama' or document_operation_allowed) and (document_operation_allowed or discovery_opt_in or not self.registry.used_example and self.registry.source_path != "built-in-defaults"):
             probe_attempted = True
             health = self._adapter(provider_id, config).health()
             hs = dict((health.data or {}).get('summary') or {})
@@ -136,12 +142,28 @@ class LocalProviderDiscoveryService:
             error_type = hs.get('error_type')
             probe_status = availability
         operator_configured = (
-            not self.registry.used_example
+            document_operation_allowed or discovery_opt_in or (not self.registry.used_example
             and self.registry.source_path != 'built-in-defaults'
-            and bool(config.endpoint)
+            and bool(config.endpoint))
         )
+        model_capabilities={}
+        if healthy and document_operation_allowed and self.options.include_model_capabilities:
+            import time
+            deadline=time.monotonic()+8.0
+            for model in models[:self.policy.limits_for(provider_id).max_models]:
+                if time.monotonic()>=deadline:break
+                adapter=self._adapter(provider_id,config)
+                from dataclasses import replace
+                adapter=replace(adapter,timeout_seconds=min(1.0,max(.05,deadline-time.monotonic())))
+                try:model_capabilities[model]=adapter.model_capabilities(model)
+                except (OSError,ValueError,TimeoutError):model_capabilities[model]=[]
         return {
             'provider_id': provider_id,
+            'document_authoring_route_allowed':document_operation_allowed and decision.ok,
+            'document_authoring_reason':document_denial,
+            'model_capabilities':model_capabilities,
+            'registry_source':self.registry.source_path,'discovery_opt_in':discovery_opt_in,
+            'generation_route_enabled':bool(self.registry.get(provider_id).enabled and not self.registry.used_example and self.registry.source_path!='built-in-defaults' and self.policy.evaluate(provider_id,self.registry.get(provider_id).endpoint).normalized_endpoint==decision.normalized_endpoint),
             'configured': operator_configured,
             'reachable': reachable,
             'healthy': healthy,

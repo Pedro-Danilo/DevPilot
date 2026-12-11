@@ -221,16 +221,21 @@ class AuthoringAuthorityReader:
     staging workspaces are admitted by this increment.
     """
     def __init__(self, root: Path, *, authority_pins: dict[str, str], enabled: bool = False,
-                 staging_intake: StagingIntakeD | None = None):
+                 staging_intake: StagingIntakeD | None = None, runtime_registry_sha256: str | None = None, runtime_workspace_root: Path | None = None):
         require(enabled is True, "AUTHORING_FLAG_OFF")
         self.root = Path(root).resolve()
         self.pins = dict(authority_pins)
         self.staging_intake = staging_intake
+        self.runtime_registry_sha256 = runtime_registry_sha256
+        self.runtime_workspace_root = runtime_workspace_root
+        if runtime_registry_sha256 is not None:
+            require(staging_intake is None and isinstance(runtime_workspace_root, Path) and _SHA.fullmatch(runtime_registry_sha256) is not None, "SOURCE_SCOPE_BLOCK")
+            _physical_d_path(runtime_workspace_root)
         if staging_intake is not None:
             require(type(staging_intake) is StagingIntakeD, 'INTAKE_D_SCOPE_BLOCK')
             staging_intake.validate(self.root)
         self.resolver = WorkspaceRegistryBindingResolver(self.root, registry_path=(
-            'outputs/runtime/active_workspace_registry.json' if staging_intake is not None
+            'outputs/runtime/active_workspace_registry.json' if staging_intake is not None or runtime_registry_sha256 is not None
             else '.devpilot/workspaces/workspace_registry.json'))
         self.repository = WorkspaceEngineeringStateRepository(self.root, resolver=self.resolver)
 
@@ -244,7 +249,9 @@ class AuthoringAuthorityReader:
         require(decision.allowed and decision.workspace_id == workspace_id, "SOURCE_SCOPE_BLOCK")
         try:
             binding = self.resolver.resolve(workspace_id)
-            if self.staging_intake is None:
+            if self.runtime_registry_sha256 is not None:
+                require(binding.root == self.runtime_workspace_root and workspace_id in principal.workspace_scopes and 'owner' in ServerRBACEnforcer(self.root).canonical_roles(principal), "SOURCE_SCOPE_BLOCK")
+            elif self.staging_intake is None:
                 binding.root.relative_to(self.root)
             else:
                 permit = self.staging_intake
@@ -273,6 +280,10 @@ class AuthoringAuthorityReader:
             require(sha(raw) == self.staging_intake.runtime_registry_sha256
                     and strict_json(raw).get('active_workspace_id') == self.staging_intake.workspace_id,
                     'AUTHORITY_REBIND_REQUIRED')
+        if self.runtime_registry_sha256 is not None:
+            p = self.root / 'outputs/runtime/active_workspace_registry.json'
+            _physical_d_path(p)
+            require(sha(p.read_bytes()) == self.runtime_registry_sha256, 'AUTHORITY_REBIND_REQUIRED')
         # Interpret the existing registry/graph, not a competing registry.
         reg = load_documentation_source_registry(self.root)
         graph = DocumentationAuthorityGraph(self.root)
@@ -315,7 +326,10 @@ class AuthoringAuthorityReader:
         require(len({r.source_id for r in requests}) == len(requests), "SOURCE_AUTHORITY_BLOCK")
         reg, graph = self._check_pins()
         binding, state = self._scope(principal, workspace_id)
-        require(state.revalidation.get("status") in {"NOT_REQUIRED", "RESOLVED"}, "SOURCE_AUTHORITY_BLOCK")
+        current_sources=state.revalidation.get('current_authorized_sources',{})
+        source_successor=('SOURCE_SUCCESSOR_ACTIVATED' in state.revalidation.get('reason_codes',[]) and
+                          all(current_sources.get(r.source_id)==r.expected_sha256 for r in requests))
+        require(state.revalidation.get("status") in {"NOT_REQUIRED", "RESOLVED"} or source_successor, "SOURCE_AUTHORITY_BLOCK")
         if self.staging_intake is not None:
             return self._intake_snapshot(principal, binding, state, requests, max_total_bytes)
         out = []
@@ -381,6 +395,18 @@ class AuthoringAuthorityReader:
         self._check_pins()
         from dataclasses import asdict
         ordered = sorted((asdict(x) for x in out), key=lambda x: x["source_id"])
+        binding=getattr(self,'_unchanged_source_revision',None)
+        if binding is not None:
+            prior,sequence=binding
+            # First authorize/read the CURRENT registry and physical bytes as
+            # above. Only then reuse the original version attestation for an
+            # unchanged required source set; unrelated audit additions cannot
+            # manufacture a different request/cycle or an AUTHOR retry.
+            require(type(sequence) is int and 0<=sequence<=state.sequence and prior.get('source_set_sha256')==digest(prior.get('sources')),'SOURCE_BINDING_STALE')
+            previous=prior['sources']
+            require(all(x.get('version')==f'engineering-state:{sequence}' for x in previous) and
+                    [{k:v for k,v in x.items() if k!='version'} for x in previous]==[{k:v for k,v in x.items() if k!='version'} for x in ordered],'SOURCE_BINDING_STALE')
+            ordered=previous
         return ({"sources": ordered, "source_set_sha256": digest(ordered), "digest_version": "JSON-SORTED-UTF8-v1",
                 "write_allowed": False, "egress_allowed": False, "authority_scope": "D_STAGING_ONLY"}, contents)
 

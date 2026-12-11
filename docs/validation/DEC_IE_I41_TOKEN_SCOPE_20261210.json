@@ -1,0 +1,31 @@
+{
+  "decision_id": "DEC-IE-I41-TOKEN-SCOPE-20261210",
+  "status": "AUTHORIZED_LIMITED_TECHNICAL_SCOPE",
+  "authority": "Owner por delegación expresa en la conversación del 10 de diciembre de 2026",
+  "parent_decision_id": "DEC-IE-INT04-I01-SINGLE-BIBLIOTECA-20261210",
+  "parent_sha256": "e1d3159844fec11d5d151d71ae9274b9c5d2f60450a40127f22a650dc65b8793",
+  "workspace_id": "i41-biblioteca-validacion",
+  "artifact_type": "product-vision",
+  "strategy": "A0",
+  "mode": "SINGLE_PILOT_UNCALIBRATED",
+  "expires_at": 1797570000,
+  "max_initial_candidates": 1,
+  "max_refinements": 1,
+  "max_external_dispatches": 4,
+  "max_cycle_cost_usd": 2,
+  "max_input_upper_per_role": 128000,
+  "max_output_by_role": {
+    "AUTHOR": 24576,
+    "EVALUATOR_PRIMARY": 16384,
+    "REFINER": 16384,
+    "REEVAL_PRIMARY": 16384
+  },
+  "max_theoretical_total_tokens_per_request": 152576,
+  "max_theoretical_total_tokens_per_cycle": 585728,
+  "rules": [
+    "Excepción técnica limitada a la proyección y despacho del ciclo ya concedido, no una autorización nueva de ciclo. Calcular límites efectivos por rol usando el plan y límites de proveedor; no reservar ni enviar automáticamente los máximos.",
+    "Conservar intactos los bytes y flags de token_budget_policy.json. No cambiar la política monetaria ordinaria ni ampliar límites generales, no modificar catálogo comercial ni tarifas. Mantener la reserva conjunta, límites de rol, coste, contexto, vigencia, y guardas de seguridad existentes.",
+    "Sólo aplicar la excepción de tokens en la ruta E validada por el acto padre exacto, fuentes vigentes, rol, identidad de ruta, binding, consentimiento y sesión Owner. Revalidar antes de cada despacho; preservar identidad de consumo del acto padre. No puede utilizarse para otro proyecto, artefacto, modo, proveedor, modelo, estrategia ni ciclo.",
+    "Si no es posible satisfacer alguna guarda monetaria o de seguridad existente, informar causa y no despachar. No convertir excepción técnica en autoridad general. Sin llamadas reales de Codex. No modifica/renueva consentimiento del Owner."
+  ]
+}

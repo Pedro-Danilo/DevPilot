@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import os
 from typing import Any
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import Body, APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
@@ -12,16 +13,25 @@ from devpilot_core.application import ApplicationService
 from ..dependencies import get_application_service
 from ..models import dispatch_application_request, command_result_to_api_response
 from devpilot_core.application.authoring_runtime_d import enabled as authoring_d_enabled
+from devpilot_core.application import authoring_runtime_e as e_runtime
+from devpilot_core.application import authoring_workspace_e as e_workspace
 
 router = APIRouter(tags=["guided-sdlc"])
 
 
 class PreCodeDraftBody(BaseModel):
-    mode: str = Field(pattern=r"^(MANUAL|IMPORT|DEVPL_MOCK|LOCAL_MODEL|IE_D)$")
+    draft_action: str = Field(default="save",pattern=r"^(save|abandon)$")
+    expected_candidate: dict[str,Any] | None = None
+    mode: str = Field(pattern=r"^(MANUAL|IMPORT|DEVPL_MOCK|LOCAL_MODEL|IE_D|IE_E)$")
     content: str = Field(default="", max_length=1048576)
     semantic_model: dict[str, Any] | None = None
     model: str = Field(default="", max_length=100)
     regenerate: bool = False
+    e_binding: str = Field(default="",pattern=r"^(|[0-9a-f]{64})$")
+    e_action: str = Field(default="generate",pattern=r"^(generate|review|configure|reconfigure|transfer|source_history|source_preview|source_activate|revoke_consent|jobs|cancel_job|review_uncertainty|inspect_history|new_cycle|reconcile_job|preview_history_rebind|confirm_history_rebind|resolve_discrepancy|authorize_unblind|plan_source_revalidation|export_result|request_role_authority|confirm_role_authority|reevaluate_same_raw)$")
+    e_operation: dict[str,Any] | None = None
+    e_policy: dict[str, Any] | None = None
+    e_expected_sha256: str = Field(default="",pattern=r"^(|[0-9a-f]{64})$")
     d_action: str = Field(default="generate", pattern=r"^(generate|cancel|recover|review_fixture|request_approval|approve_plan|apply_plan|freeze_plan|plan_successor)$")
     d_job_id: str = Field(default="", pattern=r"^(|job_[0-9a-f]{32})$")
     d_expected_revision: int | None = Field(default=None, ge=0)
@@ -63,8 +73,8 @@ def _pre_code_identity(request: Request, service: ApplicationService):
     session = getattr(request.state, "authenticated_session_context", None)
     if principal is None or session is None:
         return None, _json({"operation":"guided_sdlc.pre_code","ok":False,"exit_code":4,"message":"Authenticated human session is required.","data":{},"findings":[{"id":"AUTH_HUMAN_SESSION_REQUIRED_BLOCK","severity":"block","message":"Pre-code wizard requires server-authenticated human context."}]},401)
-    if authoring_d_enabled() and request.method == "POST" and request.url.path != "/api/v1/guided-sdlc/pre-code/stages/product-vision/draft":
-        return None, _json({"ok":False,"message":"I01 staging: only D RAW action permitted.","data":{},"findings":[]},403)
+    if (authoring_d_enabled() or e_runtime.enabled()) and request.method == "POST" and request.url.path != "/api/v1/guided-sdlc/pre-code/stages/product-vision/draft":
+        return None, _json({"ok":False,"message":"I01 staging: only the bound authoring action permitted.","data":{},"findings":[]},403)
     roles = list(service.rbac.canonical_roles(principal))
     role = roles[0] if roles else ""
     if not role:
@@ -85,6 +95,7 @@ def _pre_code_content_json(result: tuple[dict[str, Any], int]) -> JSONResponse:
     payload,status=result
     findings=payload.get("findings") if isinstance(payload,dict) else []
     ids={str(row.get("id") or "") for row in findings or [] if isinstance(row,dict)}
+    if status==403 and any(fid.startswith('DRAFT_ABANDON_') or fid in ('DRAFT_MODE_CONFLICT','CANDIDATE_BUSY','CANDIDATE_STALE') for fid in ids):status=409
     if status==403 and any(fid.startswith("GSDLC13C01_SEMANTIC") or fid=="GSDLC05E_EMPTY_DRAFT_BLOCK" for fid in ids):
         status=422
     return _json(payload,status)
@@ -183,6 +194,15 @@ def guided_pre_code_status(request: Request, service: ApplicationService = Depen
     payload,status=dispatch_application_request(service, operation="guided_sdlc.pre_code.status", payload={"effective_roles":identity["roles"],"workspace_scopes":identity["scopes"]})
     if authoring_d_enabled() and status==200 and payload.get("ok"):
         payload["data"]["pre_code"]["authoring_d"]=service.guided_authoring_d_projection_authenticated(principal=identity["principal"],session=identity["session"])
+    if status==200 and payload.get("ok") and not authoring_d_enabled() and e_runtime.enabled():
+        payload["data"]["pre_code"]["authoring_e"]=e_runtime.project(service,identity["principal"],identity["session"])
+    elif status==200 and payload.get("ok") and not authoring_d_enabled() and os.environ.get("DEVPILOT_IE_INT04_I01_E_PREVIEW")=="1":
+        from devpilot_core.application.authoring_engine_e import readiness_projection
+        payload["data"]["pre_code"]["authoring_e"]=readiness_projection()
+    elif status==200 and payload.get("ok") and not authoring_d_enabled() and payload["data"]["pre_code"].get("current_stage_id")=="product-vision":
+        d=e_workspace.project(service,identity["principal"],identity["session"])
+        if d["status"] != "E_PREFLIGHT_BLOCK" or d.get("workspace_id"):
+            payload["data"]["pre_code"]["authoring_e"]=d
     return _json(payload,status)
 
 
@@ -192,6 +212,67 @@ def guided_pre_code_draft(request: Request, stage_id: str, body: PreCodeDraftBod
     if error: return error
     assert identity is not None
     principal=identity["principal"]
+    if body.draft_action=='abandon':
+        if body.content or body.e_policy or body.semantic_model or body.expected_candidate is None:
+            return _json({'ok':False,'message':'Abandono requiere confirmación exacta sin contenido nuevo.','data':{},'findings':[]},409)
+        result=service.pre_code_wizard.abandon_draft(stage_id=stage_id,expected=body.expected_candidate,actor=principal.actor_id,actor_role=identity['role'],session_principal=principal.actor_id,effective_roles=identity['roles'],workspace_scopes=identity['scopes'])
+        return _pre_code_content_json(command_result_to_api_response(result,operation='guided_sdlc.pre_code.draft'))
+    if body.mode=='IE_E' and body.e_action in ('source_history','source_preview','source_activate','revoke_consent','jobs','cancel_job','review_uncertainty','inspect_history','new_cycle','reconcile_job','preview_history_rebind','confirm_history_rebind','resolve_discrepancy','authorize_unblind','plan_source_revalidation','export_result','request_role_authority','confirm_role_authority','reevaluate_same_raw'):
+        if e_runtime.enabled() or authoring_d_enabled() or stage_id!='product-vision' or body.content or body.e_policy is not None:
+            return _json({'ok':False,'message':'E workspace action denied','data':{},'findings':[]},403)
+        try:
+            if body.e_action=='reevaluate_same_raw':
+                data=e_workspace.same_raw_evaluation_operation(service,principal,identity['session'],body.e_operation or {})
+            elif body.e_action in ('request_role_authority','confirm_role_authority'):
+                data=e_workspace.role_authority_operation(service,principal,identity['session'],body.e_operation or {},confirm=body.e_action=='confirm_role_authority')
+            elif body.e_action=='export_result':
+                data=e_workspace.export_result(service,principal,identity['session'])
+            elif body.e_action=='plan_source_revalidation':
+                data=e_workspace.plan_source_revalidation(service,principal,identity['session'],body.e_operation or {})
+            elif body.e_action in ('resolve_discrepancy','authorize_unblind'):
+                data=e_workspace.discrepancy_operation(service,principal,identity['session'],body.e_operation or {},unblind=body.e_action=='authorize_unblind')
+            elif body.e_action in ('preview_history_rebind','confirm_history_rebind'):
+                data=e_workspace.historical_rebind_operation(service,principal,identity['session'],body.e_operation or {},confirm=body.e_action=='confirm_history_rebind')
+            elif body.e_action=='new_cycle':
+                data=e_workspace.new_cycle(service,principal,identity['session'],body.e_operation or {})
+            elif body.e_action=='inspect_history':
+                from devpilot_core.application.historical_authoring_import import inspect_bundle
+                root,ws,_,_,_,_=e_workspace.scope(service,principal,identity['session'])
+                op=body.e_operation or {}
+                data=inspect_bundle(op.get('archive_base64'),root=root,workspace_id=ws,expected_workspace=op.get('workspace_id'))
+            elif body.e_action.startswith('source_'):
+                data=e_workspace.source_version(service,principal,identity['session'],body.e_action,body.e_operation or {})
+            elif body.e_action=='revoke_consent':
+                data=e_workspace.revoke_consent(service,principal,identity['session'],expected_binding=body.e_binding,reason=(body.e_operation or {}).get('reason'))
+            else:
+                data=e_workspace.job_operation(service,principal,identity['session'],body.e_action,body.e_operation or {})
+            return _json({'ok':True,'data':{'operation_result':data},'findings':[]},200)
+        except Exception as exc:
+            return _json({'ok':False,'message':e_runtime.safe_error(exc),'data':{},'findings':[]},409)
+    if body.mode=="IE_E" and not e_runtime.enabled() and not authoring_d_enabled():
+        if stage_id!="product-vision" or body.content or body.semantic_model is not None or body.model or body.regenerate or body.d_action!="generate" or body.d_job_id or body.d_expected_revision is not None or body.d_plan_hash or body.d_approval_id or body.d_execution_id or body.d_expected_sha256 or (body.e_action in ("configure","reconfigure"))!=(body.e_policy is not None) or (body.e_action in ("review","transfer"))!=bool(body.e_expected_sha256) or (body.e_action=="configure")==bool(body.e_binding):
+            return _json({"ok":False,"message":"E workspace action denied.","data":{},"findings":[]},403)
+        try:
+            if body.e_action=="configure":
+                d=e_workspace.configure(service,principal,identity["session"],body.e_policy)
+            elif body.e_action=="reconfigure":
+                d=e_workspace.configure(service,principal,identity["session"],body.e_policy,expected_binding=body.e_binding)
+            elif body.e_action=="review":
+                d=e_workspace.review(service,principal,identity["session"],expected_binding=body.e_binding,expected_sha256=body.e_expected_sha256,expected_result_sha256=(body.e_operation or {}).get('expected_result_sha256'))
+            elif body.e_action=="transfer":
+                d=e_workspace.transfer(service,principal,identity["session"],expected_binding=body.e_binding,expected_sha256=body.e_expected_sha256)
+            else:d=e_workspace.command(service,principal,identity["session"],expected_binding=body.e_binding)
+            return _json({"ok":True,"message":"E workspace state recorded.","data":{"authoring_e":d},"findings":[]},200)
+        except Exception as exc:
+            return _json({"ok":False,"message":e_runtime.safe_error(exc),"data":{},"findings":[]},409)
+    if e_runtime.enabled() or body.mode=="IE_E":
+        if not e_runtime.enabled() or authoring_d_enabled() or body.mode!="IE_E" or stage_id!="product-vision" or body.content or body.semantic_model is not None or body.model or body.regenerate or not body.e_binding or body.e_policy is not None or body.e_action in ("configure","reconfigure","transfer") or body.d_action!="generate" or body.d_job_id or body.d_expected_revision is not None or body.d_plan_hash or body.d_approval_id or body.d_execution_id or body.d_expected_sha256 or (body.e_action=="review")!=bool(body.e_expected_sha256):
+            return _json({"ok":False,"message":"E staging action denied; no legacy fallback.","data":{},"findings":[]},403)
+        try:
+            d=e_runtime.review(service,principal,identity["session"],expected_binding=body.e_binding,expected_sha256=body.e_expected_sha256) if body.e_action=="review" else e_runtime.command(service,principal,identity["session"],expected_binding=body.e_binding)
+            return _json({"operation":"guided_sdlc.pre_code.draft","ok":True,"message":"E cycle recorded. Review quality and actual usage; no source approval.","data":{"authoring_e":d},"findings":[]},200)
+        except Exception as exc:
+            return _json({"ok":False,"message":e_runtime.safe_error(exc),"data":{},"findings":[]},409)
     if authoring_d_enabled() or body.mode=="IE_D":
         if not authoring_d_enabled() or body.mode!="IE_D" or stage_id!="product-vision" or body.content or body.semantic_model is not None or body.model or body.regenerate:
             return _json({"ok":False,"message":"I01 D action denied; no legacy fallback.","data":{},"findings":[]},403)
@@ -222,12 +303,13 @@ def guided_pre_code_technology_action(request: Request, body: TechnologyActionBo
 
 
 @router.post("/api/v1/guided-sdlc/pre-code/stages/{stage_id}/review")
-def guided_pre_code_review(request: Request, stage_id: str, service: ApplicationService = Depends(get_application_service)) -> JSONResponse:
+def guided_pre_code_review(request: Request, stage_id: str, body: dict[str,Any] | None = Body(default=None), service: ApplicationService = Depends(get_application_service)) -> JSONResponse:
     identity, error = _pre_code_identity(request, service)
     if error: return error
     assert identity is not None
     principal=identity["principal"]
-    return _pre_code_content_json(dispatch_application_request(service, operation="guided_sdlc.pre_code.review", payload={"stage_id":stage_id,"actor":principal.actor_id,"actor_role":identity["role"],"session_principal":principal.actor_id,"effective_roles":identity["roles"]}))
+    result=service.pre_code_wizard.start_review(stage_id=stage_id,actor=principal.actor_id,actor_role=identity['role'],session_principal=principal.actor_id,effective_roles=identity['roles'],_expected_candidate=(body or {}).get('expected_candidate'))
+    return _pre_code_content_json(command_result_to_api_response(result,operation='guided_sdlc.pre_code.review'))
 
 
 @router.post("/api/v1/guided-sdlc/pre-code/stages/{stage_id}/approval-request")

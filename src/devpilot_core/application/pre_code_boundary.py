@@ -55,7 +55,23 @@ def load_pre_code_boundary(platform_root: Path, workspace_id: str) -> dict[str, 
     root = Path(platform_root).resolve()
     safe = re.sub(r"[^A-Za-z0-9_.-]", "_", str(workspace_id))
     state_path = root / PRE_CODE_STATE_ROOT / safe / "state.json"
+    initial=None
     if not state_path.is_file():
+        # The wizard already has a governed MISSING stage before its first
+        # DRAFT. Project Status must project the same catalog without creating
+        # state or requiring a draft solely to make navigation visible.
+        try:
+            from .ui_workspace_context import UiWorkspaceContextResolver
+            from .pre_code_wizard_service import CATALOG
+            from devpilot_core.workspace.manager import parse_project_yaml_metadata
+            context=UiWorkspaceContextResolver(root).resolve()
+            meta=parse_project_yaml_metadata(context.project_file) if context.valid and context.project_file else {}
+            catalog=json.loads((root/CATALOG).read_text(encoding='utf-8'))
+            ids={x['stage_id'] for x in catalog['stages']}
+            if context.active_workspace_id==workspace_id and meta.get('technology_decision_status')=='deferred-to-architecture' and catalog['schema_id']=='devpilot.gsdlc05e.pre_code_wizard_catalog.v1' and ids=={'product-vision','scope','requirements','architecture','security','test-strategy','traceability'}:
+                initial={'profile_id':catalog['profile_id'],'status':'NOT_STARTED','stages':{}}
+        except (OSError,ValueError,KeyError,TypeError):pass
+    if not state_path.is_file() and initial is None:
         return {
             "available": False,
             "workspace_id": workspace_id,
@@ -63,7 +79,7 @@ def load_pre_code_boundary(platform_root: Path, workspace_id: str) -> dict[str, 
             "reason_code": "PRE_CODE_RUNTIME_STATE_MISSING",
         }
     try:
-        state = json.loads(state_path.read_text(encoding="utf-8"))
+        state = initial if initial is not None else json.loads(state_path.read_text(encoding="utf-8"))
     except Exception:
         return {
             "available": False,
@@ -93,8 +109,14 @@ def load_pre_code_boundary(platform_root: Path, workspace_id: str) -> dict[str, 
             }
     else:
         miasi = _deferred_miasi(root, workspace_id)
+    revalidation={}
+    engineering=root/'outputs/workspaces'/safe/'engineering_state.json'
+    if engineering.is_file():
+        try:revalidation=json.loads(engineering.read_text(encoding='utf-8')).get('revalidation',{})
+        except (ValueError,OSError):revalidation={'status':'REQUIRED','reason':'ENGINEERING_STATE_UNREADABLE'}
+    stale=revalidation.get('status') in ('REQUIRED','IN_PROGRESS')
     all_frozen = frozen == len(ordered)
-    ready = bool(all_frozen and str(miasi.get("gate_status") or "").upper() == "PASS" and str(state.get("status") or "").upper() == "PRE_CODE_READY")
+    ready = bool(not stale and all_frozen and str(miasi.get("gate_status") or "").upper() == "PASS" and str(state.get("status") or "").upper() == "PRE_CODE_READY")
     return {
         "available": True,
         "profile_id": str(state.get("profile_id") or "guided-pre-code-manual-v1"),
@@ -110,6 +132,7 @@ def load_pre_code_boundary(platform_root: Path, workspace_id: str) -> dict[str, 
         "miasi": miasi,
         "strict_readiness_status": "PASS" if ready else "BLOCK",
         "pre_code_ready": ready,
+        "source_revalidation": revalidation,
         "next_boundary": "planning-roadmap" if ready else ("miasi-applicability" if all_frozen else "pre-code-stage"),
         "server_authoritative": True,
         "read_only": True,

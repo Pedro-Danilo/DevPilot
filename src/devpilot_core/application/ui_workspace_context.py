@@ -76,6 +76,22 @@ class UiWorkspaceContextResolver:
         )
 
     def resolve(self) -> UiWorkspaceContext:
+        from devpilot_core.workspace.runtime_project_context import RUNTIME_REGISTRY_REL
+        from devpilot_core.guided_sdlc.registry_binding import WorkspaceRegistryBindingResolver
+        import json
+        runtime = self.platform_root / RUNTIME_REGISTRY_REL
+        if runtime.is_file() and not os.environ.get(UI_WORKSPACE_REGISTRY_ENV, '').strip():
+            try:
+                payload = json.loads(runtime.read_text(encoding='utf-8-sig'))
+                active = payload['active_workspace_id']
+                binding = WorkspaceRegistryBindingResolver(self.platform_root, registry_path=runtime).resolve(active)
+                return self._build_context(mode='runtime-registry',registry_path=runtime,
+                    active_workspace_id=active,active_workspace_root=binding.root,
+                    reports_path='outputs/reports',traces_path='outputs/traces',
+                    project_path='.devpilot/project.yaml',findings=[])
+            except (OSError, ValueError, KeyError, RuntimeError):
+                return self._invalid('runtime-registry',registry_path=runtime,findings=[Finding(
+                    'UI_RUNTIME_REGISTRY_INVALID','El registro activo requiere recuperación; no se utiliza otro proyecto.',Severity.WARNING)])
         registry_raw = os.environ.get(UI_WORKSPACE_REGISTRY_ENV, "").strip()
         active_root_raw = os.environ.get(UI_ACTIVE_WORKSPACE_ROOT_ENV, "").strip()
         if registry_raw:

@@ -11,6 +11,23 @@ const UOC011_HEADERS = {
 };
 
 export default defineConfig({
+  plugins: [{
+    name: 'devpilot-disable-dev-editor-launch',
+    configureServer(server) {
+      // This application has no editor-launch feature. Close the affected
+      // launch-editor seam before Vite's internal middleware (GHSA-587h-7wmj-h5pm).
+      server.middlewares.use((request, response, next) => {
+        try {
+          let path = new URL(request.url ?? '/', 'http://localhost').pathname;
+          for (let i = 0; i < 3; i++) { const decoded = decodeURIComponent(path); if (decoded === path) break; path = decoded; }
+          if (path.replaceAll('\\', '/').toLowerCase().includes('__open-in-editor')) {
+            response.statusCode = 403; response.end('Editor launch is disabled'); return;
+          }
+        } catch { response.statusCode = 400; response.end('Invalid path'); return; }
+        next();
+      });
+    },
+  }],
   server: {
     host: '127.0.0.1',
     port: 5173,

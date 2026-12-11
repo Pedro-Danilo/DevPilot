@@ -1,0 +1,46 @@
+{
+  "decision_id": "DEC-IE-INT04-I01-SINGLE-BIBLIOTECA-20261210",
+  "status": "ACCEPTED_LIMITED_SCOPE",
+  "workspace_id": "i41-biblioteca-validacion",
+  "artifact_type": "product-vision",
+  "dual_deferred_explicitly": true,
+  "calibration_accepted": false,
+  "expires_at": 1797570000,
+  "expires_at_iso": "2026-12-18T00:00:00-05:00",
+  "issued_date": "2026-12-10",
+  "authority": "Owner por delegación explícita en conversación de 2026-12-10; materialización por operador autorizado, consentimiento de envío por sesión Owner real",
+  "scope": "Una sola vertical profesional Product Vision, SINGLE operacional no calibrado; A0; no ampliación a otros proyectos o artefactos",
+  "model_roles": {
+    "AUTHOR": "gpt-6.1-sol",
+    "EVALUATOR_PRIMARY": "claude-sonnet-5-5",
+    "REFINER": "gpt-6.1-sol",
+    "REEVAL_PRIMARY": "claude-sonnet-5-5"
+  },
+  "max_initial_candidates": 1,
+  "max_refinements": 1,
+  "max_external_dispatches": 4,
+  "max_cycle_cost_usd": 2.0,
+  "source_ids": [
+    "business-need",
+    "owner-constraints",
+    "project-context"
+  ],
+  "conditions": [
+    "Fuentes vigentes autorizadas y sin datos sensibles, cotejadas por lector canónico; no copiar fuentes históricas ajenas.",
+    "Identidades, competencia, tarifas, roles, credenciales y permisos efectivos verificados por preflight; ningún healthcheck E facturable.",
+    "Confirmación de consentimiento y despacho desde UI por Owner autenticado; Codex no realiza inferencias E reales.",
+    "No reintentar intentos inciertos ni duplicar recibos; ninguna aprobación, publicación o freeze automático.",
+    "SINGLE no permite aceptación ordinaria de riesgo alto, crítico o incertidumbre material no resuelta.",
+    "No exceder límite personal de 2 USD al planificar/despachar etapas nuevas; no cortar respuesta en curso por estimación.",
+    "Si el ciclo se consume o vence, no inicia otro sin decisión explícita."
+  ],
+  "not_authorized": [
+    "DUAL",
+    "SINGLE_CALIBRATED",
+    "INT04-I02",
+    "envíos de datos sensibles",
+    "promoción Git antes de aceptación",
+    "cambios de autoridades globales o credenciales",
+    "llamadas reales de Codex"
+  ]
+}

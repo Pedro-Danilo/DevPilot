@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "schema_id": "devpilot.gsdlc05e.pre_code_wizard_catalog.v1",
   "status": "implemented-initial",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "profile_id": "guided-pre-code-manual-v1",
   "readiness_semantics": "vertical-slice-strict; C-01 uses Semantic Model v1; C-02 uses deterministic technical design v1 grounded in frozen C-01 artifacts plus supplemental ContextPack v2 RAG; Owner review/approval/apply/freeze remains authoritative; local/external model agents remain optional providers, not approval authorities",
   "stages": [
@@ -17,7 +17,8 @@
         "LOCAL_MODEL",
         "MANUAL",
         "IMPORT",
-        "DEVPL_MOCK"
+        "DEVPL_MOCK",
+        "IE_E"
       ]
     },
     {
