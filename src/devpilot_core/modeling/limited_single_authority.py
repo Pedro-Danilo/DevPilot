@@ -58,7 +58,16 @@ def enforce_limited_scope(root,act,ctx,auth,effective):
     require(0<act['cap_micro_usd'] and maximum>0 and (act.get('artifact_key') is not None or act['cap_micro_usd']<=maximum),'E_SINGLE_COST_CAP_EXCEEDED')
     require(2<=len(auth.role_providers)<=proof['max_external_dispatches']<=4,'E_SINGLE_DISPATCH_LIMIT')
     require(act.get('limited_authority_sha256')==grant['sha256'],'E_SINGLE_AUTHORITY_RECONFIRM_REQUIRED')
-    return {'sha256':grant['sha256'],'max_micro_usd':maximum,'max_dispatches':proof['max_external_dispatches']}
+    result={'sha256':grant['sha256'],'max_micro_usd':maximum,'max_dispatches':proof['max_external_dispatches']}
+    from .authoring_token_scope import block_capacity,BLOCK_CAPACITY_CONTRACT,BLOCK_REQUEST_MAX
+    if block_capacity(root,act.get('artifact_key')):
+        require(proof.get('capacity_contract')==BLOCK_CAPACITY_CONTRACT and proof.get('request_cost_ceiling_micro_usd')==BLOCK_REQUEST_MAX and 0<maximum<=2_000_000,'E_BLOCK_CAPACITY_RECONFIRM_REQUIRED')
+        result['conditional_phase_caps']=bool(act.get('phase_reservation_contract'))
+        from .authoring_capacity_profile import extended,PROFILE_SHA256,ACCOUNTING
+        if any(extended(p) for _,p in auth.role_providers):
+            require(all(extended(p) for _,p in auth.role_providers) and proof.get('technical_capacity_sha256')==PROFILE_SHA256 and act.get('phase_reservation_contract'),'E_CAPACITY_PROFILE_RECONFIRM_REQUIRED')
+            result['technical_accounting']=ACCOUNTING
+    return result
 
 
 def limited_scope_consumed(root,workspace,digest,*,artifact_key=None):

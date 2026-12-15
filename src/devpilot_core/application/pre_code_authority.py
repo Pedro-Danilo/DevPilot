@@ -51,7 +51,7 @@ def validate_catalog_frozen_source(platform_root,workspace_id,source_id,workspac
     _physical_d_path(state_path);state=strict_json(state_path.read_bytes())
     if 'catalog_selection' not in state:return
     require(state.get('workspace_id')==workspace_id,'SOURCE_BINDING_STALE')
-    catalogs=catalogs or PreCodeCatalog(root);catalog=catalogs.for_state(state)
+    catalogs=catalogs or PreCodeCatalog(root);catalog=catalogs.effective(catalogs.for_state(state),workspace_id)
     if catalog['schema_id']=='devpilot.gsdlc05e.pre_code_wizard_catalog.v1':return
     matches=[s for s in catalog['stages'] if s['semantic_type']==source_id]
     if not matches:return  # Intake and explicit decision registers keep their own authority.
@@ -67,8 +67,11 @@ def validate_catalog_frozen_source(platform_root,workspace_id,source_id,workspac
         require(path.resolve().is_relative_to(workspace_root.resolve()),'SOURCE_SCOPE_BLOCK')
         _physical_d_path(path)
         require(path.is_file() and sha(path.read_bytes())==row.get('approved_sha256'),'SOURCE_AUTHORITY_BLOCK')
-        if stage.get('tranche')=='I02':
+        if stage.get('tranche')=='I02' or stage.get('dependency_contract_sha256'):
             require(row.get('authoring_binding')==catalogs.binding(stage,workspace_id),'SOURCE_BINDING_STALE')
+        if stage.get('dependency_contract_sha256'):
+            from .pre_code_blocks import verify_transfer_sources
+            verify_transfer_sources(root,workspace_id,workspace_root,stage,row.get('derivation') or {})
         expected={}
         for parent in stage['depends_on']:
             visit(parent);up=state['stages'][parent]

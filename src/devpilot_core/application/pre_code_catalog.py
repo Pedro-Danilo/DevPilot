@@ -107,7 +107,7 @@ class PreCodeCatalog:
                 self._catalog_checks.add(check)
         return payload
 
-    def effective(self, payload):
+    def effective(self, payload, workspace_id=None):
         """Add a separately versioned authoring capability, never rewrite a pin.
 
         Catalog topology, profiles and stored E/D identities remain unchanged.
@@ -117,7 +117,8 @@ class PreCodeCatalog:
             return payload
         policy = self.root / LOCAL_CAPABILITY_POLICY
         if not policy.exists() and not policy.is_symlink():
-            return payload  # old installations and fixtures retain their original contract
+            from .pre_code_blocks import effective as extend_block
+            return extend_block(self.root,payload,workspace_id)
         from devpilot_core.validation.authoring_identity import _physical_d_path
         _physical_d_path(policy)
         raw = policy.read_bytes()
@@ -136,7 +137,8 @@ class PreCodeCatalog:
                     'PRE_CODE_LOCAL_CAPABILITY_INVALID')
             stage['allowed_modes'].append('LOCAL_MODEL')
         effective['local_capability'] = {'version': row['version'], 'sha256': sha(raw.replace(b'\r\n',b'\n'))}
-        return effective
+        from .pre_code_blocks import effective as extend_block
+        return extend_block(self.root,effective,workspace_id)
 
     def for_state(self, state):
         require(type(state) is dict, 'PRE_CODE_STATE_INVALID')

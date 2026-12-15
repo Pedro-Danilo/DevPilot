@@ -32,14 +32,16 @@ def plan(ctx,*,root=None,strategy='A0',refinement=False,author_provider='openai'
     # reduction of output caps to make the price fit the remaining budget.
     from devpilot_core.modeling.authoring_role_binding import cost_upper
     if phased:
-        require(root is not None and mode==SINGLE and refinement,'E_PHASE_SCOPE')
+        from devpilot_core.modeling.authoring_capacity_profile import extended
+        require(root is not None and mode==SINGLE and (refinement or extended(author_provider)),'E_PHASE_SCOPE')
         from devpilot_core.modeling.authoring_token_scope import phase_role_input_upper
-        future={'EVALUATOR_PRIMARY':(evaluator_provider,EVAL_CAP),'REFINER':(refiner_provider,REFINE_CAP),'REEVAL_PRIMARY':(evaluator_provider,EVAL_CAP)}
+        future={'EVALUATOR_PRIMARY':(evaluator_provider,EVAL_CAP)}
+        if refinement:future.update(REFINER=(refiner_provider,REFINE_CAP),REEVAL_PRIMARY=(evaluator_provider,EVAL_CAP))
         inputs=phase_role_input_upper(root,author,future)
         return author,{'AUTHOR':author.cap(),**{role:cost_upper(provider,inputs[role],output) for role,(provider,output) in future.items()}}
     future_input=MAX_INPUT
     from devpilot_core.modeling.authoring_role_binding import ARTIFACT_SCOPE
-    if root is not None and ARTIFACT_SCOPE.get() and mode==SINGLE and (refinement or t['artifact_type'] in ('product-vision','mvp-scope')):
+    if root is not None and ARTIFACT_SCOPE.get() and mode==SINGLE and (refinement or t['artifact_type'] in ('product-vision','mvp-scope') or ARTIFACT_SCOPE.get().get('dependency_contract_sha256')):
         from devpilot_core.modeling.authoring_token_scope import successor_refinement_input_upper
         future={'EVALUATOR_PRIMARY':(evaluator_provider,EVAL_CAP)}
         if refinement:future.update(REFINER=(refiner_provider,REFINE_CAP),REEVAL_PRIMARY=(evaluator_provider,EVAL_CAP))
@@ -81,7 +83,7 @@ def run(ctx,ledger,auth,*,root,strategy='A0',refinement=False,post=None,live=Non
         # On replay do not renew a grant. Existing pins remain authoritative;
         # every unsent stage is independently checked by live dispatch.
         existing_phase=ledger.phase_state(cycle)['PHASE_PLAN'] if phased and any(row['cycle']==cycle for row in ledger.view()['attempts']) else None
-        scoped=({'sha256':existing_phase['authority'],'max_micro_usd':existing_phase['max_micro_usd'],'max_dispatches':existing_phase['max_dispatches']} if existing_phase else live.limited_authority(auth) if live is not None and hasattr(live,'limited_authority') else phase_grant if post is not None else None)
+        scoped=({'sha256':existing_phase['authority'],'max_micro_usd':existing_phase['max_micro_usd'],'max_dispatches':existing_phase['max_dispatches'],'conditional_phase_caps':bool(existing_phase.get('conditional_phase_caps')),**({'technical_accounting':existing_phase['technical_accounting']} if existing_phase.get('technical_accounting') else {})} if existing_phase else live.limited_authority(auth) if live is not None and hasattr(live,'limited_authority') else phase_grant if post is not None else None)
         if phased:ledger.reserve(cycle,auth.binding_sha256,{k:caps[k] for k in ('AUTHOR','EVALUATOR_PRIMARY')},limited_authority=scoped,phase_caps=caps)
         else:ledger.reserve(cycle,auth.binding_sha256,caps,limited_authority=scoped)
         if scoped and scoped.get('token_scope_snapshot'):
@@ -116,8 +118,9 @@ def run(ctx,ledger,auth,*,root,strategy='A0',refinement=False,post=None,live=Non
             auth.check(req.role,req.provider)
             if live is not None:
                 grant=live.limited_authority(auth);current=ledger.phase_state(cycle)['PHASE_PLAN']
-                require(grant and grant['sha256']==current['authority'] and grant['max_micro_usd']==current['max_micro_usd'] and grant['max_dispatches']==current['max_dispatches'],'E_PHASE_GRANT_DRIFT')
-            future={'EVALUATOR_PRIMARY':(evaluator_provider,EVAL_CAP),'REFINER':(refiner_provider,REFINE_CAP),'REEVAL_PRIMARY':(evaluator_provider,EVAL_CAP)}
+                require(grant and grant['sha256']==current['authority'] and grant['max_micro_usd']==current['max_micro_usd'] and grant['max_dispatches']==current['max_dispatches'] and bool(grant.get('conditional_phase_caps'))==bool(current.get('conditional_phase_caps')) and grant.get('technical_accounting')==current.get('technical_accounting'),'E_PHASE_GRANT_DRIFT')
+            future={'EVALUATOR_PRIMARY':(evaluator_provider,EVAL_CAP)}
+            if refinement:future.update(REFINER=(refiner_provider,REFINE_CAP),REEVAL_PRIMARY=(evaluator_provider,EVAL_CAP))
             limit=author.upper() if req.role=='AUTHOR' else phase_role_input_upper(root,author,future)[req.role]
             require(req.upper()<=limit,'E_PHASE_INPUT_RESERVE')
             ledger.reserve_phase_request(cycle,binding=auth.binding_sha256,role=req.role,request=request_fingerprint(req,auth),input_upper=req.upper(),output_upper=req.output_cap,cost=req.cap(),token_limit=phase_token_limit(root))
@@ -174,11 +177,19 @@ def run(ctx,ledger,auth,*,root,strategy='A0',refinement=False,post=None,live=Non
                 if not state['PHASE_CONTINUE'] and not continue_refinement:
                     from devpilot_core.modeling.authoring_token_scope import phase_role_input_upper,phase_token_limit
                     future={'EVALUATOR_PRIMARY':(evaluator_provider,EVAL_CAP),'REFINER':(refiner_provider,REFINE_CAP),'REEVAL_PRIMARY':(evaluator_provider,EVAL_CAP)}
-                    previous=sum(state['PHASE_REQUEST_'+r]['input_upper']+state['PHASE_REQUEST_'+r]['output_upper'] for r in ('AUTHOR','EVALUATOR_PRIMARY'))
+                    from devpilot_core.modeling.authoring_capacity_profile import settled_usage,ACCOUNTING
+                    previous=sum(settled_usage(ledger.read_attempt(cycle,r),state['PHASE_REQUEST_'+r]) if state['PHASE_PLAN'].get('technical_accounting')==ACCOUNTING else state['PHASE_REQUEST_'+r]['input_upper']+state['PHASE_REQUEST_'+r]['output_upper'] for r in ('AUTHOR','EVALUATOR_PRIMARY'))
                     require(req.cap()<=caps['REFINER'] and req.upper()<=phase_role_input_upper(root,author,future)['REFINER'],'E_PHASE_INPUT_RESERVE')
                     require(previous+req.upper()+req.output_cap<=phase_token_limit(root),'E_PHASE_AGGREGATE_TOKEN_CAP')
                     require(ledger.view()['held_or_settled_micro_usd']+req.cap()<=ledger.cap,'E_PHASE_SUPPLEMENTAL_BUDGET')
-                    result.update(status='E_REFINEMENT_CONFIRM_REQUIRED',phase_preview={'raw_sha256':sha(raw),'refiner_request_sha256':request_fingerprint(req,auth),'refiner_cost_upper_micro_usd':req.cap(),'reeval_cost_ceiling_micro_usd':caps['REEVAL_PRIMARY'],'additional_author_calls':0})
+                    if state['PHASE_PLAN'].get('conditional_phase_caps'):
+                        # The child does not exist yet. Require room for a reevaluation
+                        # of at least the current complete document, then check the actual child.
+                        _,probe=quality.evaluation_request(raw,ctx,cycle=cycle,role='REEVAL_PRIMARY',provider=evaluator_provider,auth=auth)
+                        consumed=sum(row['cost_micro_usd'] for row in ledger.view(cycle)['attempts'] if row['status']=='SETTLED')
+                        require(probe.cap()<=caps['REEVAL_PRIMARY'] and consumed+req.cap()+probe.cap()<=state['PHASE_PLAN']['max_micro_usd'],'E_PHASE_SUPPLEMENTAL_BUDGET')
+                        require(ledger.view()['held_or_settled_micro_usd']+req.cap()+probe.cap()<=ledger.cap,'E_PHASE_SUPPLEMENTAL_BUDGET')
+                    result.update(status='E_REFINEMENT_CONFIRM_REQUIRED' ,phase_preview={'raw_sha256':sha(raw),'refiner_request_sha256':request_fingerprint(req,auth),'refiner_cost_upper_micro_usd':req.cap(),'reeval_cost_ceiling_micro_usd':caps['REEVAL_PRIMARY'],'additional_author_calls':0})
                     return result|{'raw':raw.decode(),'budget':ledger.view(cycle)}
                 if continue_refinement or state['PHASE_CONTINUE']:
                     ledger.confirm_refinement(cycle,binding=auth.binding_sha256,raw_sha256=sha(raw),adjudication_sha256=digest(verdict),refiner_request_sha256=request_fingerprint(req,auth))

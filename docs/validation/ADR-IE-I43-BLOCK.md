@@ -1,0 +1,30 @@
+# ADR-IE-I43-BLOCK — extensión prospectiva de Pre-code
+**Estado:** aceptada para ingeniería/validación técnica, 2026-12-15. **Decisión:** DEC-IE-I43-BLOCK-20261215.
+
+Contexto: los cinco FROZEN están vinculados a un catálogo físico y a perfiles vigentes. Cambiar esos archivos rompe pins y compromete la fidelidad. La ruta previa restringe roles y modos por familia. Se adopta overlay declarativo versionado y hash-bound de I03, exacto ArtifactKey y workspace, dependencias explícitas con verificación física/autoridad y proyección prospectiva. Motor E, Q1/Q2, reservas, recuperación, lifecycle y auditoría existentes se reutilizan. No se agrega un motor por artefacto ni se reescribe un FROZEN. La identidad base y pruebas históricas permanecen. La autoridad de roles nueva es provisional, subordinada a las autoridades parentales, expiración, políticas ECO y consentimiento del ciclo. No concede permisos de egreso. Se rechaza habilitación visual sin backend y cambio in-place de catálogo. Riesgos: perfil futuro puede superar volumen estimado, cambios de upstream, alias/tarifas/expiración, errores Q1/Q2. Bloquear ante preflight insuficiente o riesgo DUAL. No se acredita generalización multi-dominio ni I04. I03 permanece abierto hasta validar Windows y las cuatro familias reales.
+
+
+## DEC-IE-I43-FIX-20261215 — capacidad y recuperación antes de egreso
+
+Retorno I43_CAM: AUTHORITY_DRIFT era una clasificación incorrecta de E_TOKEN_SCOPE_REFINEMENT_ENVELOPE_INSUFFICIENT; AUTHOR 568680 microUSD frente a 500000. Binding de Requirements sin ciclo ni resultado; preservar su acto. IE-E-BLOCK-CAPACITY/1 exige un nuevo acto exacto revisado: techo por solicitud hasta 1000000 microUSD, techo por ciclo no superior a 2000000; reserva inicial sólo AUTHOR/Q2 para fase, suplementarias condicionadas por saldo y límites reales. No cambia política global ni autoridad histórica. La planificación del bloque expone límites de serialización; ante contexto insuficiente, bloquear sin truncar. I03 sigue abierto; no autoriza gasto ni I04.
+
+
+## DEC-IE-I43-CAPACITY-20261215 — ADR — capacidad y contabilidad por fases
+
+La campaña I43_FIX produjo Requirements (4,40), Domain Rules (4,70) y Risk Register (4,00) FROZEN. Acceptance Scenarios conserva acto no consumido 01c20cca1…; seis fuentes 105593 bytes. Q2 denegado por E_CONTEXT_OR_ROUTE_CAP. No AUTHOR de Acceptance registrado.
+
+El perfil técnico `IE_I43_CAPACITY_V2.json` añade una envolvente exacta, hash-pinned, vinculada al ArtifactKey, descriptor, autoridad de los modelos y tarifas existentes. El máximo de entrada conservadora OpenAI es 167000 (el límite monetario por rol puede reducirlo); Anthropic 200000. Sin modificación de los límites monetarios de USD 1/solicitud, USD 2/ciclo y USD 64/workspace, ni del límite acumulado de 262144 del ciclo. Se sustituye la suma de cotas de fases ya liquidadas por uso comprobado en los recibos, conservando la cota de la fase próxima; datos desconocidos mantienen cotas y excesos bloquean. No se trata de contabilidad global diaria ni de tokenización exacta. Las autoridades y actos históricos no se reescriben. Se exige rebind sin consumo y nuevo consentimiento y acto exacto, no autorización automática.
+
+Validación aislada de las fuentes físicas actuales: preflight con 2 y 4 roles, escenarios Q2 de 16/21/32/48/64 KiB y simulación de candidato de 32 KiB con y sin refinamiento, verificación de rutas exactas y recuperación sin reenvío. Los valores sintéticos de uso no garantizan cabida de las fases reales. En escenarios mixtos de 48/64 KiB REFINER puede superar su envolvente. Q2 y reevaluación requieren verificación acumulativa efectiva antes de enviar; no se recorta el RAW ni fuentes. No se afirma cualificación profesional real del refinador o DUAL. I04 permanece sin autorización; requiere dimensionar todo el bloque usando el serializador real y fuentes completas antes de una campaña.
+
+Preservar ocho FROZEN, doce fuentes incluidas las de intake, 10 ciclos, 28 intentos, retenciones anteriores. I03 no cierra hasta FROZEN de Acceptance, auditoría de cobertura contractual y promoción.
+
+
+### I43_LIFE — 2026-12-15: transferencia y reconciliación de namespaces
+
+DEC-IE-I43-LIFECYCLE-20261215. I43_CAP superó el preflight real y generó/evaluó Acceptance Scenarios; binding c23dd08d0fee18549ec9ae0490641e011fed97f8ed2bedaf238937fc13b3d7bd, RAW 70fa1e9baf0a13592da63a7b5ba087a1de128e9969fa9237354c1d5ae0f1a73a, Q2 4,00/5 SINGLE provisional, USD 0,291367 conciliado. Dos transferencias HTTP409 E_LIFECYCLE_DRAFT_BLOCK. Reproducción con fuentes/RAW reales y directorio docs/03_acceptance ausente: GSDLC05E_TARGET_PARENT_BLOCK. El expediente original no prueba si el directorio vacío existía. El reconciliador deriva los padres del catálogo efectivo y sus ancestros; comprueba PathGuard, colisiones y reparse; no habilita etapas ni altera pins. Diagnóstico seguro conserva código interno. Preflight de destino de solo lectura antes de autoría E/D/local; se repite el control de estructura al guardar. UI recupera fuentes confirmadas y diferencia estimaciones, autorización exacta y recibos. Prueba aislada con fuentes reales, aprobación de fixture y sin red: DRAFT, review, approval, apply, freeze y paso a Architecture; negativos de fuente alterada y apply sin approval. No equivale a una aprobación real ni cierra I03. Operación siguiente: sólo transferir el candidato existente, lifecycle común, captura final; no volver a configurar/generar/evaluar ni iniciar I04.
+
+## Cierre de I03 — DEC-IE-I43-CLOSE-20261215
+Mantener identidad y RAW históricos. Q1 reconoce rangos físicos de línea, sin reclamar prueba semántica por sintaxis. Anexo de ingeniería ligado a hashes; no reescritura FROZEN. En I04 reconciliar Architecture Workbench legacy con Pre-code común, manteniendo decisiones/ADR y recuperación. Sin habilitación anticipada.
+
+Delta Q1 final: span de línea vacío emite CITATION_EMPTY_SPAN MEDIUM para revisión; numerales excesivos en locators de byte no provocan excepción. Replay sobre cuatro RAW: tres advertencias, cero FORGED_CITATION, sin persistir nuevo dictamen. 40 focales locales sobre postimágenes finales.

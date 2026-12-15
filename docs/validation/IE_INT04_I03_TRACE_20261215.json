@@ -1,0 +1,1515 @@
+{
+  "business_decisions_granted": false,
+  "corrections": [
+    {
+      "corrected_end": 59,
+      "corrected_start": 58,
+      "disposition": "SUPPLEMENTAL_LOCATOR_NO_RAW_CHANGE",
+      "document_line": 333,
+      "document_sha256": "dc8cfbe8e728b1b5101ba462ef87d6e1be1e829202e77bef0b9785ca805aa4d1",
+      "end": 60,
+      "source": "mvp-scope",
+      "source_sha256": "53be6efe148c66f4745208e168139f87555336b5c9c48cd084deec3b76255737",
+      "stage": "requirements",
+      "start": 59,
+      "status": "PHYSICAL_RANGE_VALID"
+    },
+    {
+      "corrected_end": 61,
+      "corrected_start": 60,
+      "disposition": "SUPPLEMENTAL_LOCATOR_NO_RAW_CHANGE",
+      "document_line": 334,
+      "document_sha256": "dc8cfbe8e728b1b5101ba462ef87d6e1be1e829202e77bef0b9785ca805aa4d1",
+      "end": 62,
+      "source": "mvp-scope",
+      "source_sha256": "53be6efe148c66f4745208e168139f87555336b5c9c48cd084deec3b76255737",
+      "stage": "requirements",
+      "start": 61,
+      "status": "PHYSICAL_RANGE_VALID"
+    },
+    {
+      "corrected_end": 67,
+      "corrected_start": 62,
+      "disposition": "SUPPLEMENTAL_LOCATOR_NO_RAW_CHANGE",
+      "document_line": 335,
+      "document_sha256": "dc8cfbe8e728b1b5101ba462ef87d6e1be1e829202e77bef0b9785ca805aa4d1",
+      "end": 68,
+      "source": "mvp-scope",
+      "source_sha256": "53be6efe148c66f4745208e168139f87555336b5c9c48cd084deec3b76255737",
+      "stage": "requirements",
+      "start": 63,
+      "status": "PHYSICAL_RANGE_VALID"
+    },
+    {
+      "corrected_end": 69,
+      "corrected_start": 63,
+      "disposition": "SUPPLEMENTAL_LOCATOR_NO_RAW_CHANGE",
+      "document_line": 336,
+      "document_sha256": "dc8cfbe8e728b1b5101ba462ef87d6e1be1e829202e77bef0b9785ca805aa4d1",
+      "end": 70,
+      "source": "mvp-scope",
+      "source_sha256": "53be6efe148c66f4745208e168139f87555336b5c9c48cd084deec3b76255737",
+      "stage": "requirements",
+      "start": 64,
+      "status": "PHYSICAL_RANGE_VALID"
+    },
+    {
+      "corrected_end": 64,
+      "corrected_start": 64,
+      "disposition": "SUPPLEMENTAL_LOCATOR_NO_RAW_CHANGE",
+      "document_line": 337,
+      "document_sha256": "dc8cfbe8e728b1b5101ba462ef87d6e1be1e829202e77bef0b9785ca805aa4d1",
+      "end": 65,
+      "source": "mvp-scope",
+      "source_sha256": "53be6efe148c66f4745208e168139f87555336b5c9c48cd084deec3b76255737",
+      "stage": "requirements",
+      "start": 65,
+      "status": "PHYSICAL_RANGE_VALID"
+    },
+    {
+      "corrected_end": 65,
+      "corrected_start": 65,
+      "disposition": "SUPPLEMENTAL_LOCATOR_NO_RAW_CHANGE",
+      "document_line": 338,
+      "document_sha256": "dc8cfbe8e728b1b5101ba462ef87d6e1be1e829202e77bef0b9785ca805aa4d1",
+      "end": 66,
+      "source": "mvp-scope",
+      "source_sha256": "53be6efe148c66f4745208e168139f87555336b5c9c48cd084deec3b76255737",
+      "stage": "requirements",
+      "start": 66,
+      "status": "EMPTY_SPAN"
+    },
+    {
+      "corrected_end": 303,
+      "corrected_start": 265,
+      "disposition": "SUPPLEMENTAL_LOCATOR_NO_RAW_CHANGE",
+      "document_line": 216,
+      "document_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "end": 332,
+      "source": "requirements-specification",
+      "source_sha256": "dc8cfbe8e728b1b5101ba462ef87d6e1be1e829202e77bef0b9785ca805aa4d1",
+      "stage": "acceptance-scenarios",
+      "start": 288,
+      "status": "PHYSICAL_RANGE_VALID"
+    },
+    {
+      "corrected_end": 39,
+      "corrected_start": 39,
+      "disposition": "SUPPLEMENTAL_LOCATOR_NO_RAW_CHANGE",
+      "document_line": 35,
+      "document_sha256": "a7bd82d17a327256621832bec5c59727aeda05f63a1d8512c4f49f97eca0e9fd",
+      "end": 40,
+      "source": "domain-rules",
+      "source_sha256": "bd54826ad305289d1036e9fce7d61641839c23191a917a472b5fd15f2c6470b3",
+      "stage": "risk-register",
+      "start": 40,
+      "status": "EMPTY_SPAN"
+    },
+    {
+      "corrected_end": 39,
+      "corrected_start": 39,
+      "disposition": "SUPPLEMENTAL_LOCATOR_NO_RAW_CHANGE",
+      "document_line": 297,
+      "document_sha256": "a7bd82d17a327256621832bec5c59727aeda05f63a1d8512c4f49f97eca0e9fd",
+      "end": 40,
+      "source": "domain-rules",
+      "source_sha256": "bd54826ad305289d1036e9fce7d61641839c23191a917a472b5fd15f2c6470b3",
+      "stage": "risk-register",
+      "start": 40,
+      "status": "EMPTY_SPAN"
+    }
+  ],
+  "crosswalk": [
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "RF-01",
+      "scenario_lines": [
+        111,
+        112,
+        114
+      ],
+      "scenarios": [
+        "EA-01",
+        "EA-02",
+        "EA-04"
+      ],
+      "source_line": 130,
+      "source_ref": "docs/01_requirements/requirements_specification.md",
+      "source_sha256": "dc8cfbe8e728b1b5101ba462ef87d6e1be1e829202e77bef0b9785ca805aa4d1",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "RF-02",
+      "scenario_lines": [
+        113,
+        119
+      ],
+      "scenarios": [
+        "EA-03",
+        "EA-09"
+      ],
+      "source_line": 131,
+      "source_ref": "docs/01_requirements/requirements_specification.md",
+      "source_sha256": "dc8cfbe8e728b1b5101ba462ef87d6e1be1e829202e77bef0b9785ca805aa4d1",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "RF-03",
+      "scenario_lines": [
+        113,
+        119
+      ],
+      "scenarios": [
+        "EA-03",
+        "EA-09"
+      ],
+      "source_line": 132,
+      "source_ref": "docs/01_requirements/requirements_specification.md",
+      "source_sha256": "dc8cfbe8e728b1b5101ba462ef87d6e1be1e829202e77bef0b9785ca805aa4d1",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "RF-04",
+      "scenario_lines": [
+        114,
+        115,
+        116,
+        129,
+        130,
+        132
+      ],
+      "scenarios": [
+        "EA-04",
+        "EA-05",
+        "EA-06",
+        "EA-10",
+        "EA-11",
+        "EA-13"
+      ],
+      "source_line": 133,
+      "source_ref": "docs/01_requirements/requirements_specification.md",
+      "source_sha256": "dc8cfbe8e728b1b5101ba462ef87d6e1be1e829202e77bef0b9785ca805aa4d1",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "RF-05",
+      "scenario_lines": [
+        114,
+        117,
+        131
+      ],
+      "scenarios": [
+        "EA-04",
+        "EA-07",
+        "EA-12"
+      ],
+      "source_line": 134,
+      "source_ref": "docs/01_requirements/requirements_specification.md",
+      "source_sha256": "dc8cfbe8e728b1b5101ba462ef87d6e1be1e829202e77bef0b9785ca805aa4d1",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "RF-06",
+      "scenario_lines": [
+        113,
+        114,
+        119,
+        145
+      ],
+      "scenarios": [
+        "EA-03",
+        "EA-04",
+        "EA-09",
+        "EA-17"
+      ],
+      "source_line": 135,
+      "source_ref": "docs/01_requirements/requirements_specification.md",
+      "source_sha256": "dc8cfbe8e728b1b5101ba462ef87d6e1be1e829202e77bef0b9785ca805aa4d1",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "RF-07",
+      "scenario_lines": [
+        118
+      ],
+      "scenarios": [
+        "EA-08"
+      ],
+      "source_line": 136,
+      "source_ref": "docs/01_requirements/requirements_specification.md",
+      "source_sha256": "dc8cfbe8e728b1b5101ba462ef87d6e1be1e829202e77bef0b9785ca805aa4d1",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "RF-08",
+      "scenario_lines": [
+        112,
+        117,
+        119,
+        133,
+        134
+      ],
+      "scenarios": [
+        "EA-02",
+        "EA-07",
+        "EA-09",
+        "EA-14",
+        "EA-15"
+      ],
+      "source_line": 137,
+      "source_ref": "docs/01_requirements/requirements_specification.md",
+      "source_sha256": "dc8cfbe8e728b1b5101ba462ef87d6e1be1e829202e77bef0b9785ca805aa4d1",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "RF-09",
+      "scenario_lines": [
+        133,
+        134
+      ],
+      "scenarios": [
+        "EA-14",
+        "EA-15"
+      ],
+      "source_line": 138,
+      "source_ref": "docs/01_requirements/requirements_specification.md",
+      "source_sha256": "dc8cfbe8e728b1b5101ba462ef87d6e1be1e829202e77bef0b9785ca805aa4d1",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "RF-10",
+      "scenario_lines": [
+        132,
+        157,
+        158
+      ],
+      "scenarios": [
+        "EA-13",
+        "EA-20",
+        "EA-21"
+      ],
+      "source_line": 139,
+      "source_ref": "docs/01_requirements/requirements_specification.md",
+      "source_sha256": "dc8cfbe8e728b1b5101ba462ef87d6e1be1e829202e77bef0b9785ca805aa4d1",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "RNF-01",
+      "scenario_lines": [
+        113,
+        116,
+        119,
+        129,
+        130,
+        131,
+        132,
+        133,
+        157
+      ],
+      "scenarios": [
+        "EA-03",
+        "EA-06",
+        "EA-09",
+        "EA-10",
+        "EA-11",
+        "EA-12",
+        "EA-13",
+        "EA-14",
+        "EA-20"
+      ],
+      "source_line": 218,
+      "source_ref": "docs/01_requirements/requirements_specification.md",
+      "source_sha256": "dc8cfbe8e728b1b5101ba462ef87d6e1be1e829202e77bef0b9785ca805aa4d1",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "RNF-02",
+      "scenario_lines": [
+        113,
+        114,
+        119
+      ],
+      "scenarios": [
+        "EA-03",
+        "EA-04",
+        "EA-09"
+      ],
+      "source_line": 219,
+      "source_ref": "docs/01_requirements/requirements_specification.md",
+      "source_sha256": "dc8cfbe8e728b1b5101ba462ef87d6e1be1e829202e77bef0b9785ca805aa4d1",
+      "status": "DESIGN_PARTIAL_OR_CONDITIONAL_PENDING_PARAMETERS_OR_GOVERNANCE"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "RNF-03",
+      "scenario_lines": [
+        160
+      ],
+      "scenarios": [
+        "EA-23"
+      ],
+      "source_line": 220,
+      "source_ref": "docs/01_requirements/requirements_specification.md",
+      "source_sha256": "dc8cfbe8e728b1b5101ba462ef87d6e1be1e829202e77bef0b9785ca805aa4d1",
+      "status": "DESIGN_PARTIAL_OR_CONDITIONAL_PENDING_PARAMETERS_OR_GOVERNANCE"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "RNF-04",
+      "scenario_lines": [
+        132,
+        157,
+        158
+      ],
+      "scenarios": [
+        "EA-13",
+        "EA-20",
+        "EA-21"
+      ],
+      "source_line": 221,
+      "source_ref": "docs/01_requirements/requirements_specification.md",
+      "source_sha256": "dc8cfbe8e728b1b5101ba462ef87d6e1be1e829202e77bef0b9785ca805aa4d1",
+      "status": "DESIGN_PARTIAL_OR_CONDITIONAL_PENDING_PARAMETERS_OR_GOVERNANCE"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "RNF-05",
+      "scenario_lines": [
+        160
+      ],
+      "scenarios": [
+        "EA-23"
+      ],
+      "source_line": 222,
+      "source_ref": "docs/01_requirements/requirements_specification.md",
+      "source_sha256": "dc8cfbe8e728b1b5101ba462ef87d6e1be1e829202e77bef0b9785ca805aa4d1",
+      "status": "DESIGN_PARTIAL_OR_CONDITIONAL_PENDING_PARAMETERS_OR_GOVERNANCE"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "RNF-06",
+      "scenario_lines": [
+        160
+      ],
+      "scenarios": [
+        "EA-23"
+      ],
+      "source_line": 223,
+      "source_ref": "docs/01_requirements/requirements_specification.md",
+      "source_sha256": "dc8cfbe8e728b1b5101ba462ef87d6e1be1e829202e77bef0b9785ca805aa4d1",
+      "status": "DESIGN_PARTIAL_OR_CONDITIONAL_PENDING_PARAMETERS_OR_GOVERNANCE"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "RNF-07",
+      "scenario_lines": [
+        159
+      ],
+      "scenarios": [
+        "EA-22"
+      ],
+      "source_line": 224,
+      "source_ref": "docs/01_requirements/requirements_specification.md",
+      "source_sha256": "dc8cfbe8e728b1b5101ba462ef87d6e1be1e829202e77bef0b9785ca805aa4d1",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "RNF-08",
+      "scenario_lines": [
+        161
+      ],
+      "scenarios": [
+        "EA-24"
+      ],
+      "source_line": 225,
+      "source_ref": "docs/01_requirements/requirements_specification.md",
+      "source_sha256": "dc8cfbe8e728b1b5101ba462ef87d6e1be1e829202e77bef0b9785ca805aa4d1",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "RC-01",
+      "scenario_lines": [
+        111,
+        112,
+        113
+      ],
+      "scenarios": [
+        "EA-01",
+        "EA-02",
+        "EA-03"
+      ],
+      "source_line": 100,
+      "source_ref": "docs/01_requirements/requirements_specification.md",
+      "source_sha256": "dc8cfbe8e728b1b5101ba462ef87d6e1be1e829202e77bef0b9785ca805aa4d1",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "RC-02",
+      "scenario_lines": [
+        116
+      ],
+      "scenarios": [
+        "EA-06"
+      ],
+      "source_line": 101,
+      "source_ref": "docs/01_requirements/requirements_specification.md",
+      "source_sha256": "dc8cfbe8e728b1b5101ba462ef87d6e1be1e829202e77bef0b9785ca805aa4d1",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "RC-03",
+      "scenario_lines": [
+        114,
+        115,
+        117
+      ],
+      "scenarios": [
+        "EA-04",
+        "EA-05",
+        "EA-07"
+      ],
+      "source_line": 102,
+      "source_ref": "docs/01_requirements/requirements_specification.md",
+      "source_sha256": "dc8cfbe8e728b1b5101ba462ef87d6e1be1e829202e77bef0b9785ca805aa4d1",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "RC-04",
+      "scenario_lines": [
+        115,
+        118
+      ],
+      "scenarios": [
+        "EA-05",
+        "EA-08"
+      ],
+      "source_line": 103,
+      "source_ref": "docs/01_requirements/requirements_specification.md",
+      "source_sha256": "dc8cfbe8e728b1b5101ba462ef87d6e1be1e829202e77bef0b9785ca805aa4d1",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "RC-05",
+      "scenario_lines": [
+        133
+      ],
+      "scenarios": [
+        "EA-14"
+      ],
+      "source_line": 104,
+      "source_ref": "docs/01_requirements/requirements_specification.md",
+      "source_sha256": "dc8cfbe8e728b1b5101ba462ef87d6e1be1e829202e77bef0b9785ca805aa4d1",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "RC-06",
+      "scenario_lines": [
+        118,
+        134
+      ],
+      "scenarios": [
+        "EA-08",
+        "EA-15"
+      ],
+      "source_line": 105,
+      "source_ref": "docs/01_requirements/requirements_specification.md",
+      "source_sha256": "dc8cfbe8e728b1b5101ba462ef87d6e1be1e829202e77bef0b9785ca805aa4d1",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "RC-07",
+      "scenario_lines": [
+        119,
+        157
+      ],
+      "scenarios": [
+        "EA-09",
+        "EA-20"
+      ],
+      "source_line": 106,
+      "source_ref": "docs/01_requirements/requirements_specification.md",
+      "source_sha256": "dc8cfbe8e728b1b5101ba462ef87d6e1be1e829202e77bef0b9785ca805aa4d1",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "RC-08",
+      "scenario_lines": [
+        113,
+        117,
+        119
+      ],
+      "scenarios": [
+        "EA-03",
+        "EA-07",
+        "EA-09"
+      ],
+      "source_line": 107,
+      "source_ref": "docs/01_requirements/requirements_specification.md",
+      "source_sha256": "dc8cfbe8e728b1b5101ba462ef87d6e1be1e829202e77bef0b9785ca805aa4d1",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "RD-01",
+      "scenario_lines": [
+        111,
+        113,
+        115
+      ],
+      "scenarios": [
+        "EA-01",
+        "EA-03",
+        "EA-05"
+      ],
+      "source_line": 172,
+      "source_ref": "docs/01_requirements/requirements_specification.md",
+      "source_sha256": "dc8cfbe8e728b1b5101ba462ef87d6e1be1e829202e77bef0b9785ca805aa4d1",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "RD-02",
+      "scenario_lines": [
+        113,
+        119
+      ],
+      "scenarios": [
+        "EA-03",
+        "EA-09"
+      ],
+      "source_line": 173,
+      "source_ref": "docs/01_requirements/requirements_specification.md",
+      "source_sha256": "dc8cfbe8e728b1b5101ba462ef87d6e1be1e829202e77bef0b9785ca805aa4d1",
+      "status": "DESIGN_PARTIAL_OR_CONDITIONAL_PENDING_PARAMETERS_OR_GOVERNANCE"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "RD-03",
+      "scenario_lines": [
+        112,
+        115
+      ],
+      "scenarios": [
+        "EA-02",
+        "EA-05"
+      ],
+      "source_line": 174,
+      "source_ref": "docs/01_requirements/requirements_specification.md",
+      "source_sha256": "dc8cfbe8e728b1b5101ba462ef87d6e1be1e829202e77bef0b9785ca805aa4d1",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "RD-04",
+      "scenario_lines": [
+        146
+      ],
+      "scenarios": [
+        "EA-18"
+      ],
+      "source_line": 175,
+      "source_ref": "docs/01_requirements/requirements_specification.md",
+      "source_sha256": "dc8cfbe8e728b1b5101ba462ef87d6e1be1e829202e77bef0b9785ca805aa4d1",
+      "status": "DESIGN_PARTIAL_OR_CONDITIONAL_PENDING_PARAMETERS_OR_GOVERNANCE"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "RD-05",
+      "scenario_lines": [
+        146
+      ],
+      "scenarios": [
+        "EA-18"
+      ],
+      "source_line": 176,
+      "source_ref": "docs/01_requirements/requirements_specification.md",
+      "source_sha256": "dc8cfbe8e728b1b5101ba462ef87d6e1be1e829202e77bef0b9785ca805aa4d1",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "RD-06",
+      "scenario_lines": [
+        159
+      ],
+      "scenarios": [
+        "EA-22"
+      ],
+      "source_line": 177,
+      "source_ref": "docs/01_requirements/requirements_specification.md",
+      "source_sha256": "dc8cfbe8e728b1b5101ba462ef87d6e1be1e829202e77bef0b9785ca805aa4d1",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "RS-01",
+      "scenario_lines": [
+        144,
+        146
+      ],
+      "scenarios": [
+        "EA-16",
+        "EA-18"
+      ],
+      "source_line": 201,
+      "source_ref": "docs/01_requirements/requirements_specification.md",
+      "source_sha256": "dc8cfbe8e728b1b5101ba462ef87d6e1be1e829202e77bef0b9785ca805aa4d1",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "RS-02",
+      "scenario_lines": [
+        144
+      ],
+      "scenarios": [
+        "EA-16"
+      ],
+      "source_line": 202,
+      "source_ref": "docs/01_requirements/requirements_specification.md",
+      "source_sha256": "dc8cfbe8e728b1b5101ba462ef87d6e1be1e829202e77bef0b9785ca805aa4d1",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "RS-03",
+      "scenario_lines": [
+        145
+      ],
+      "scenarios": [
+        "EA-17"
+      ],
+      "source_line": 203,
+      "source_ref": "docs/01_requirements/requirements_specification.md",
+      "source_sha256": "dc8cfbe8e728b1b5101ba462ef87d6e1be1e829202e77bef0b9785ca805aa4d1",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "RS-04",
+      "scenario_lines": [
+        146,
+        157
+      ],
+      "scenarios": [
+        "EA-18",
+        "EA-20"
+      ],
+      "source_line": 204,
+      "source_ref": "docs/01_requirements/requirements_specification.md",
+      "source_sha256": "dc8cfbe8e728b1b5101ba462ef87d6e1be1e829202e77bef0b9785ca805aa4d1",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "RS-05",
+      "scenario_lines": [
+        133,
+        145,
+        146
+      ],
+      "scenarios": [
+        "EA-14",
+        "EA-17",
+        "EA-18"
+      ],
+      "source_line": 205,
+      "source_ref": "docs/01_requirements/requirements_specification.md",
+      "source_sha256": "dc8cfbe8e728b1b5101ba462ef87d6e1be1e829202e77bef0b9785ca805aa4d1",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "RS-06",
+      "scenario_lines": [
+        158
+      ],
+      "scenarios": [
+        "EA-21"
+      ],
+      "source_line": 206,
+      "source_ref": "docs/01_requirements/requirements_specification.md",
+      "source_sha256": "dc8cfbe8e728b1b5101ba462ef87d6e1be1e829202e77bef0b9785ca805aa4d1",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "RS-07",
+      "scenario_lines": [
+        147,
+        161
+      ],
+      "scenarios": [
+        "EA-19",
+        "EA-24"
+      ],
+      "source_line": 207,
+      "source_ref": "docs/01_requirements/requirements_specification.md",
+      "source_sha256": "dc8cfbe8e728b1b5101ba462ef87d6e1be1e829202e77bef0b9785ca805aa4d1",
+      "status": "DESIGN_PARTIAL_OR_CONDITIONAL_PENDING_PARAMETERS_OR_GOVERNANCE"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "RS-08",
+      "scenario_lines": [
+        147
+      ],
+      "scenarios": [
+        "EA-19"
+      ],
+      "source_line": 208,
+      "source_ref": "docs/01_requirements/requirements_specification.md",
+      "source_sha256": "dc8cfbe8e728b1b5101ba462ef87d6e1be1e829202e77bef0b9785ca805aa4d1",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "DR-01",
+      "scenario_lines": [
+        111,
+        112,
+        113
+      ],
+      "scenarios": [
+        "EA-01",
+        "EA-02",
+        "EA-03"
+      ],
+      "source_line": 93,
+      "source_ref": "docs/01_requirements/domain_rules.md",
+      "source_sha256": "bd54826ad305289d1036e9fce7d61641839c23191a917a472b5fd15f2c6470b3",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "DR-02",
+      "scenario_lines": [
+        116
+      ],
+      "scenarios": [
+        "EA-06"
+      ],
+      "source_line": 94,
+      "source_ref": "docs/01_requirements/domain_rules.md",
+      "source_sha256": "bd54826ad305289d1036e9fce7d61641839c23191a917a472b5fd15f2c6470b3",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "DR-03",
+      "scenario_lines": [
+        114,
+        115,
+        117
+      ],
+      "scenarios": [
+        "EA-04",
+        "EA-05",
+        "EA-07"
+      ],
+      "source_line": 95,
+      "source_ref": "docs/01_requirements/domain_rules.md",
+      "source_sha256": "bd54826ad305289d1036e9fce7d61641839c23191a917a472b5fd15f2c6470b3",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "DR-04",
+      "scenario_lines": [
+        115,
+        118
+      ],
+      "scenarios": [
+        "EA-05",
+        "EA-08"
+      ],
+      "source_line": 96,
+      "source_ref": "docs/01_requirements/domain_rules.md",
+      "source_sha256": "bd54826ad305289d1036e9fce7d61641839c23191a917a472b5fd15f2c6470b3",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "DR-05",
+      "scenario_lines": [
+        113,
+        114,
+        117,
+        119
+      ],
+      "scenarios": [
+        "EA-03",
+        "EA-04",
+        "EA-07",
+        "EA-09"
+      ],
+      "source_line": 97,
+      "source_ref": "docs/01_requirements/domain_rules.md",
+      "source_sha256": "bd54826ad305289d1036e9fce7d61641839c23191a917a472b5fd15f2c6470b3",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "DR-06",
+      "scenario_lines": [
+        133
+      ],
+      "scenarios": [
+        "EA-14"
+      ],
+      "source_line": 98,
+      "source_ref": "docs/01_requirements/domain_rules.md",
+      "source_sha256": "bd54826ad305289d1036e9fce7d61641839c23191a917a472b5fd15f2c6470b3",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "DR-07",
+      "scenario_lines": [
+        118,
+        134
+      ],
+      "scenarios": [
+        "EA-08",
+        "EA-15"
+      ],
+      "source_line": 99,
+      "source_ref": "docs/01_requirements/domain_rules.md",
+      "source_sha256": "bd54826ad305289d1036e9fce7d61641839c23191a917a472b5fd15f2c6470b3",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "DR-08",
+      "scenario_lines": [
+        119,
+        157
+      ],
+      "scenarios": [
+        "EA-09",
+        "EA-20"
+      ],
+      "source_line": 100,
+      "source_ref": "docs/01_requirements/domain_rules.md",
+      "source_sha256": "bd54826ad305289d1036e9fce7d61641839c23191a917a472b5fd15f2c6470b3",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "DR-09",
+      "scenario_lines": [
+        111,
+        112
+      ],
+      "scenarios": [
+        "EA-01",
+        "EA-02"
+      ],
+      "source_line": 108,
+      "source_ref": "docs/01_requirements/domain_rules.md",
+      "source_sha256": "bd54826ad305289d1036e9fce7d61641839c23191a917a472b5fd15f2c6470b3",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "DR-10",
+      "scenario_lines": [
+        113
+      ],
+      "scenarios": [
+        "EA-03"
+      ],
+      "source_line": 109,
+      "source_ref": "docs/01_requirements/domain_rules.md",
+      "source_sha256": "bd54826ad305289d1036e9fce7d61641839c23191a917a472b5fd15f2c6470b3",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "DR-11",
+      "scenario_lines": [
+        114,
+        115,
+        116
+      ],
+      "scenarios": [
+        "EA-04",
+        "EA-05",
+        "EA-06"
+      ],
+      "source_line": 110,
+      "source_ref": "docs/01_requirements/domain_rules.md",
+      "source_sha256": "bd54826ad305289d1036e9fce7d61641839c23191a917a472b5fd15f2c6470b3",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "DR-12",
+      "scenario_lines": [
+        114,
+        117,
+        131
+      ],
+      "scenarios": [
+        "EA-04",
+        "EA-07",
+        "EA-12"
+      ],
+      "source_line": 111,
+      "source_ref": "docs/01_requirements/domain_rules.md",
+      "source_sha256": "bd54826ad305289d1036e9fce7d61641839c23191a917a472b5fd15f2c6470b3",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "DR-13",
+      "scenario_lines": [
+        113,
+        114,
+        119,
+        145
+      ],
+      "scenarios": [
+        "EA-03",
+        "EA-04",
+        "EA-09",
+        "EA-17"
+      ],
+      "source_line": 112,
+      "source_ref": "docs/01_requirements/domain_rules.md",
+      "source_sha256": "bd54826ad305289d1036e9fce7d61641839c23191a917a472b5fd15f2c6470b3",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "DR-14",
+      "scenario_lines": [
+        118
+      ],
+      "scenarios": [
+        "EA-08"
+      ],
+      "source_line": 113,
+      "source_ref": "docs/01_requirements/domain_rules.md",
+      "source_sha256": "bd54826ad305289d1036e9fce7d61641839c23191a917a472b5fd15f2c6470b3",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "DR-15",
+      "scenario_lines": [
+        117,
+        133,
+        134
+      ],
+      "scenarios": [
+        "EA-07",
+        "EA-14",
+        "EA-15"
+      ],
+      "source_line": 114,
+      "source_ref": "docs/01_requirements/domain_rules.md",
+      "source_sha256": "bd54826ad305289d1036e9fce7d61641839c23191a917a472b5fd15f2c6470b3",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "DR-16",
+      "scenario_lines": [
+        157
+      ],
+      "scenarios": [
+        "EA-20"
+      ],
+      "source_line": 115,
+      "source_ref": "docs/01_requirements/domain_rules.md",
+      "source_sha256": "bd54826ad305289d1036e9fce7d61641839c23191a917a472b5fd15f2c6470b3",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "DR-17",
+      "scenario_lines": [
+        129,
+        130,
+        132
+      ],
+      "scenarios": [
+        "EA-10",
+        "EA-11",
+        "EA-13"
+      ],
+      "source_line": 156,
+      "source_ref": "docs/01_requirements/domain_rules.md",
+      "source_sha256": "bd54826ad305289d1036e9fce7d61641839c23191a917a472b5fd15f2c6470b3",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "DR-18",
+      "scenario_lines": [
+        129
+      ],
+      "scenarios": [
+        "EA-10"
+      ],
+      "source_line": 157,
+      "source_ref": "docs/01_requirements/domain_rules.md",
+      "source_sha256": "bd54826ad305289d1036e9fce7d61641839c23191a917a472b5fd15f2c6470b3",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "DR-19",
+      "scenario_lines": [
+        130
+      ],
+      "scenarios": [
+        "EA-11"
+      ],
+      "source_line": 158,
+      "source_ref": "docs/01_requirements/domain_rules.md",
+      "source_sha256": "bd54826ad305289d1036e9fce7d61641839c23191a917a472b5fd15f2c6470b3",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "DR-20",
+      "scenario_lines": [
+        132
+      ],
+      "scenarios": [
+        "EA-13"
+      ],
+      "source_line": 159,
+      "source_ref": "docs/01_requirements/domain_rules.md",
+      "source_sha256": "bd54826ad305289d1036e9fce7d61641839c23191a917a472b5fd15f2c6470b3",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "DR-21",
+      "scenario_lines": [
+        116
+      ],
+      "scenarios": [
+        "EA-06"
+      ],
+      "source_line": 160,
+      "source_ref": "docs/01_requirements/domain_rules.md",
+      "source_sha256": "bd54826ad305289d1036e9fce7d61641839c23191a917a472b5fd15f2c6470b3",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "DR-22",
+      "scenario_lines": [
+        131
+      ],
+      "scenarios": [
+        "EA-12"
+      ],
+      "source_line": 161,
+      "source_ref": "docs/01_requirements/domain_rules.md",
+      "source_sha256": "bd54826ad305289d1036e9fce7d61641839c23191a917a472b5fd15f2c6470b3",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "DR-23",
+      "scenario_lines": [
+        144
+      ],
+      "scenarios": [
+        "EA-16"
+      ],
+      "source_line": 171,
+      "source_ref": "docs/01_requirements/domain_rules.md",
+      "source_sha256": "bd54826ad305289d1036e9fce7d61641839c23191a917a472b5fd15f2c6470b3",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "DR-24",
+      "scenario_lines": [
+        133,
+        134
+      ],
+      "scenarios": [
+        "EA-14",
+        "EA-15"
+      ],
+      "source_line": 184,
+      "source_ref": "docs/01_requirements/domain_rules.md",
+      "source_sha256": "bd54826ad305289d1036e9fce7d61641839c23191a917a472b5fd15f2c6470b3",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "DR-25",
+      "scenario_lines": [
+        133
+      ],
+      "scenarios": [
+        "EA-14"
+      ],
+      "source_line": 192,
+      "source_ref": "docs/01_requirements/domain_rules.md",
+      "source_sha256": "bd54826ad305289d1036e9fce7d61641839c23191a917a472b5fd15f2c6470b3",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "DR-26",
+      "scenario_lines": [
+        145,
+        146
+      ],
+      "scenarios": [
+        "EA-17",
+        "EA-18"
+      ],
+      "source_line": 200,
+      "source_ref": "docs/01_requirements/domain_rules.md",
+      "source_sha256": "bd54826ad305289d1036e9fce7d61641839c23191a917a472b5fd15f2c6470b3",
+      "status": "DESIGN_PARTIAL_OR_CONDITIONAL_PENDING_PARAMETERS_OR_GOVERNANCE"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "DR-27",
+      "scenario_lines": [
+        145
+      ],
+      "scenarios": [
+        "EA-17"
+      ],
+      "source_line": 201,
+      "source_ref": "docs/01_requirements/domain_rules.md",
+      "source_sha256": "bd54826ad305289d1036e9fce7d61641839c23191a917a472b5fd15f2c6470b3",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "DR-28",
+      "scenario_lines": [
+        145,
+        146
+      ],
+      "scenarios": [
+        "EA-17",
+        "EA-18"
+      ],
+      "source_line": 202,
+      "source_ref": "docs/01_requirements/domain_rules.md",
+      "source_sha256": "bd54826ad305289d1036e9fce7d61641839c23191a917a472b5fd15f2c6470b3",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "DR-29",
+      "scenario_lines": [
+        146
+      ],
+      "scenarios": [
+        "EA-18"
+      ],
+      "source_line": 203,
+      "source_ref": "docs/01_requirements/domain_rules.md",
+      "source_sha256": "bd54826ad305289d1036e9fce7d61641839c23191a917a472b5fd15f2c6470b3",
+      "status": "DESIGN_PARTIAL_OR_CONDITIONAL_PENDING_PARAMETERS_OR_GOVERNANCE"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "DR-30",
+      "scenario_lines": [
+        146
+      ],
+      "scenarios": [
+        "EA-18"
+      ],
+      "source_line": 204,
+      "source_ref": "docs/01_requirements/domain_rules.md",
+      "source_sha256": "bd54826ad305289d1036e9fce7d61641839c23191a917a472b5fd15f2c6470b3",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "DR-31",
+      "scenario_lines": [
+        146,
+        147,
+        161
+      ],
+      "scenarios": [
+        "EA-18",
+        "EA-19",
+        "EA-24"
+      ],
+      "source_line": 205,
+      "source_ref": "docs/01_requirements/domain_rules.md",
+      "source_sha256": "bd54826ad305289d1036e9fce7d61641839c23191a917a472b5fd15f2c6470b3",
+      "status": "DESIGN_PARTIAL_OR_CONDITIONAL_PENDING_PARAMETERS_OR_GOVERNANCE"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "DR-32",
+      "scenario_lines": [
+        112,
+        115,
+        117,
+        134
+      ],
+      "scenarios": [
+        "EA-02",
+        "EA-05",
+        "EA-07",
+        "EA-15"
+      ],
+      "source_line": 213,
+      "source_ref": "docs/01_requirements/domain_rules.md",
+      "source_sha256": "bd54826ad305289d1036e9fce7d61641839c23191a917a472b5fd15f2c6470b3",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "RR-01",
+      "scenario_lines": [
+        134,
+        144,
+        158
+      ],
+      "scenarios": [
+        "EA-15",
+        "EA-16",
+        "EA-21"
+      ],
+      "source_line": 91,
+      "source_ref": "docs/03_security/risk_register.md",
+      "source_sha256": "a7bd82d17a327256621832bec5c59727aeda05f63a1d8512c4f49f97eca0e9fd",
+      "status": "DESIGN_PARTIAL_OR_CONDITIONAL_PENDING_PARAMETERS_OR_GOVERNANCE"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "RR-02",
+      "scenario_lines": [
+        115,
+        118,
+        134
+      ],
+      "scenarios": [
+        "EA-05",
+        "EA-08",
+        "EA-15"
+      ],
+      "source_line": 104,
+      "source_ref": "docs/03_security/risk_register.md",
+      "source_sha256": "a7bd82d17a327256621832bec5c59727aeda05f63a1d8512c4f49f97eca0e9fd",
+      "status": "DESIGN_PARTIAL_OR_CONDITIONAL_PENDING_PARAMETERS_OR_GOVERNANCE"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "RR-03",
+      "scenario_lines": [
+        111,
+        112,
+        113
+      ],
+      "scenarios": [
+        "EA-01",
+        "EA-02",
+        "EA-03"
+      ],
+      "source_line": 117,
+      "source_ref": "docs/03_security/risk_register.md",
+      "source_sha256": "a7bd82d17a327256621832bec5c59727aeda05f63a1d8512c4f49f97eca0e9fd",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "RR-04",
+      "scenario_lines": [
+        116,
+        129,
+        130,
+        131,
+        132
+      ],
+      "scenarios": [
+        "EA-06",
+        "EA-10",
+        "EA-11",
+        "EA-12",
+        "EA-13"
+      ],
+      "source_line": 130,
+      "source_ref": "docs/03_security/risk_register.md",
+      "source_sha256": "a7bd82d17a327256621832bec5c59727aeda05f63a1d8512c4f49f97eca0e9fd",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "RR-05",
+      "scenario_lines": [
+        113,
+        114,
+        119
+      ],
+      "scenarios": [
+        "EA-03",
+        "EA-04",
+        "EA-09"
+      ],
+      "source_line": 143,
+      "source_ref": "docs/03_security/risk_register.md",
+      "source_sha256": "a7bd82d17a327256621832bec5c59727aeda05f63a1d8512c4f49f97eca0e9fd",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "RR-06",
+      "scenario_lines": [
+        144,
+        145,
+        146,
+        147,
+        158
+      ],
+      "scenarios": [
+        "EA-16",
+        "EA-17",
+        "EA-18",
+        "EA-19",
+        "EA-21"
+      ],
+      "source_line": 156,
+      "source_ref": "docs/03_security/risk_register.md",
+      "source_sha256": "a7bd82d17a327256621832bec5c59727aeda05f63a1d8512c4f49f97eca0e9fd",
+      "status": "DESIGN_PARTIAL_OR_CONDITIONAL_PENDING_PARAMETERS_OR_GOVERNANCE"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "RR-07",
+      "scenario_lines": [
+        133,
+        134,
+        144
+      ],
+      "scenarios": [
+        "EA-14",
+        "EA-15",
+        "EA-16"
+      ],
+      "source_line": 169,
+      "source_ref": "docs/03_security/risk_register.md",
+      "source_sha256": "a7bd82d17a327256621832bec5c59727aeda05f63a1d8512c4f49f97eca0e9fd",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "RR-08",
+      "scenario_lines": [
+        132,
+        157,
+        158
+      ],
+      "scenarios": [
+        "EA-13",
+        "EA-20",
+        "EA-21"
+      ],
+      "source_line": 182,
+      "source_ref": "docs/03_security/risk_register.md",
+      "source_sha256": "a7bd82d17a327256621832bec5c59727aeda05f63a1d8512c4f49f97eca0e9fd",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "RR-09",
+      "scenario_lines": [
+        160
+      ],
+      "scenarios": [
+        "EA-23"
+      ],
+      "source_line": 195,
+      "source_ref": "docs/03_security/risk_register.md",
+      "source_sha256": "a7bd82d17a327256621832bec5c59727aeda05f63a1d8512c4f49f97eca0e9fd",
+      "status": "DESIGN_ONLY_PENDING_OWNER_AND_EXECUTION"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "RR-10",
+      "scenario_lines": [
+        161
+      ],
+      "scenarios": [
+        "EA-24"
+      ],
+      "source_line": 208,
+      "source_ref": "docs/03_security/risk_register.md",
+      "source_sha256": "a7bd82d17a327256621832bec5c59727aeda05f63a1d8512c4f49f97eca0e9fd",
+      "status": "DESIGN_PARTIAL_OR_CONDITIONAL_PENDING_PARAMETERS_OR_GOVERNANCE"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "RR-11",
+      "scenario_lines": [],
+      "scenarios": [],
+      "source_line": 221,
+      "source_ref": "docs/03_security/risk_register.md",
+      "source_sha256": "a7bd82d17a327256621832bec5c59727aeda05f63a1d8512c4f49f97eca0e9fd",
+      "status": "GOVERNANCE_REVIEW_SCOPE_GATES_DA05_AND_CHANGE_CONTROL_NOT_SCENARIO"
+    },
+    {
+      "acceptance_sha256": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+      "id": "RR-12",
+      "scenario_lines": [
+        159,
+        160
+      ],
+      "scenarios": [
+        "EA-22",
+        "EA-23"
+      ],
+      "source_line": 234,
+      "source_ref": "docs/03_security/risk_register.md",
+      "source_sha256": "a7bd82d17a327256621832bec5c59727aeda05f63a1d8512c4f49f97eca0e9fd",
+      "status": "DESIGN_PARTIAL_OR_CONDITIONAL_PENDING_PARAMETERS_OR_GOVERNANCE"
+    }
+  ],
+  "physical_citations": {
+    "corrections": 9,
+    "empty_spans": 3,
+    "invalid_range_or_unknown_source": 0,
+    "occurrences": 122
+  },
+  "schema": "IE-I43-TRACE-CLOSURE/1",
+  "scope": "supplementary engineering audit only; not business authority or automatic context injection",
+  "software_tests_executed": 0,
+  "source_hashes": {
+    "docs/01_requirements/domain_rules.md": "bd54826ad305289d1036e9fce7d61641839c23191a917a472b5fd15f2c6470b3",
+    "docs/01_requirements/requirements_specification.md": "dc8cfbe8e728b1b5101ba462ef87d6e1be1e829202e77bef0b9785ca805aa4d1",
+    "docs/03_acceptance/acceptance_scenarios.md": "5b645d5939a34e6af41c5d0864e1fe39a656900550cb3dbef56b5480dff4b43d",
+    "docs/03_security/risk_register.md": "a7bd82d17a327256621832bec5c59727aeda05f63a1d8512c4f49f97eca0e9fd"
+  }
+}

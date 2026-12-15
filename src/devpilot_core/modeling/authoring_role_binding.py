@@ -51,7 +51,7 @@ def independent_models(first,second):
 def role_fingerprint(identity):
     route=resolved_route(identity)
     if route:
-        return digest({k:route.get(k) for k in ('model_id','canonical_model_id','model_version','provider_id','access_route','transport','endpoint','secret_ref','roles','price_ref','price','max_input_tokens','max_output_tokens','context_tokens','proof_sha256')})
+        return digest({k:route.get(k) for k in ('model_id','canonical_model_id','model_version','provider_id','access_route','transport','endpoint','secret_ref','roles','price_ref','price','max_input_tokens','max_output_tokens','context_tokens','proof_sha256')} | ({'technical_capacity_sha256':route['technical_capacity_sha256'],'technical_input_upper':route['technical_input_upper']} if route.get('technical_capacity_sha256') else {}))
     from devpilot_core.modeling.authoring_e import MODELS
     return digest({'legacy_receipt_identity':list(MODELS[identity])})
 def provider_kind(identity):
@@ -71,7 +71,10 @@ def _exact_next_key(key):
     pair=NEXT_FAMILIES.get(key.get('semantic_type'))
     return bool(pair and key=={'workspace_id':'i42-validacion','semantic_type':key['semantic_type'],'stage':pair[0],'artifact_id':pair[1]})
 
-def _pilot_key_matches(proof,key):
+def _pilot_key_matches(proof,key,root=None):
+    if proof.get('decision_id')=='DEC-IE-I43-BLOCK-20261215':
+        from devpilot_core.application.pre_code_blocks import scope_key
+        return root is not None and scope_key(root,key)
     if proof.get('decision_id')==NEXT_DECISION:return _exact_next_key(key)
     return key=={'semantic_type':'business-case','workspace_id':'i42-validacion','artifact_id':'mip.artifact.phase02.01','stage':'BUSINESS_ANALYSIS'}
 
@@ -82,12 +85,17 @@ def _pilot_extension(root,policy,entry,proof,*,audit_only):
     Scope/cost/consent of the cycle remain separately enforced by the ordinary engine.
     """
     admission=proof.get('pilot_admission',{})
+    block=proof.get('decision_id')=='DEC-IE-I43-BLOCK-20261215'
     successor=proof.get('decision_id')==NEXT_DECISION
-    families=list(NEXT_FAMILIES) if successor else ['business-case']
+    if block:
+        from devpilot_core.application.pre_code_blocks import load
+        spec=load(root);require(spec and entry in spec['role_authorities'],'E_ROLE_BLOCK_ADMISSION')
+        families=[r['dependency']['artifact_type'] for r in spec['stages']]
+    else:families=list(NEXT_FAMILIES) if successor else ['business-case']
     require(proof.get('competence_verified') is False and proof.get('qualification')==PILOT_EXTENSION
             and proof.get('artifact_types')==families and proof.get('workspace_ids')==['i42-validacion']
             and proof.get('all_owner_workspaces') is not True and proof.get('material_qualification_pending') is True
-            and proof.get('decision_id') in ('DEC-IE-I42-REFINE-PILOT-20261213',NEXT_DECISION)
+            and proof.get('decision_id') in ('DEC-IE-I42-REFINE-PILOT-20261213',NEXT_DECISION,'DEC-IE-I43-BLOCK-20261215')
             and proof.get('data_classes')==['OWNER_AUTHORIZED_WORKSPACE_STAGING'],'E_ROLE_PILOT_ADMISSION_SCOPE')
     expected={'openai':('gpt-6.1-sol','AUTHOR','REFINER'),'anthropic':('claude-sonnet-5-5','EVALUATOR_PRIMARY','REEVAL_PRIMARY')}
     require(entry['provider_id'] in expected,'E_ROLE_PILOT_ADMISSION_SCOPE')
@@ -101,10 +109,11 @@ def _pilot_extension(root,policy,entry,proof,*,audit_only):
     base_path=Path(parent['authority_ref']);require(not base_path.is_absolute() and '..' not in base_path.parts and base_path.parts[:2]==('docs','validation'),'E_ROLE_PILOT_BASE_DRIFT')
     raw=(Path(root)/base_path).read_bytes();require(sha(raw)==parent['authority_sha256'],'E_ROLE_PILOT_BASE_DRIFT');base=json.loads(raw)
     require(base.get('status')=='APPROVED' and base.get('competence_verified') is True and 'business-case' in base.get('artifact_types',[]) and base.get('workspace_ids')==['i42-validacion'] and proof['expires_at']<=base['expires_at'] and (audit_only or time.time()<base['expires_at']),'E_ROLE_PILOT_BASE_DRIFT')
-    require(admission.get('evidence_ref')==('docs/validation/IE_I42_DEF_BASIS.json' if successor else 'docs/validation/IE_I42_REFINE_BASIS.json'),'E_ROLE_PILOT_EVIDENCE')
-    if successor:require(admission.get('base_ref') in NEXT_BASE_REFS,'E_ROLE_PILOT_BASE_DRIFT')
+    require(admission.get('evidence_ref')==(spec['role_basis_ref'] if block else 'docs/validation/IE_I42_DEF_BASIS.json' if successor else 'docs/validation/IE_I42_REFINE_BASIS.json'),'E_ROLE_PILOT_EVIDENCE')
+    if successor or block:require(admission.get('base_ref') in NEXT_BASE_REFS,'E_ROLE_PILOT_BASE_DRIFT')
     raw=(Path(root)/admission['evidence_ref']).read_bytes();require(sha(raw)==admission.get('evidence_sha256'),'E_ROLE_PILOT_EVIDENCE');record=json.loads(raw)
-    expected_scope={'workspace_id':'i42-validacion','semantic_types':families} if successor else {'workspace_id':'i42-validacion','semantic_type':'business-case'}
+    if block:require(admission['evidence_sha256']==spec['role_basis_sha256'],'E_ROLE_BLOCK_ADMISSION')
+    expected_scope={'workspace_ids':spec['workspace_ids'],'semantic_types':families} if block else {'workspace_id':'i42-validacion','semantic_types':families} if successor else {'workspace_id':'i42-validacion','semantic_type':'business-case'}
     require(record.get('decision_id')==proof['decision_id'] and record.get('material_refiner_verified') is False and record.get('scope')==expected_scope,'E_ROLE_PILOT_EVIDENCE')
     return parent['authority_sha256']
 
@@ -114,6 +123,10 @@ def resolve_catalogue(root,catalog,policy,*,audit_only=False,include_configurati
     scope=ARTIFACT_SCOPE.get();key=artifact_key or (scope['artifact_key'] if scope else None)
     semantic=key['semantic_type'] if key else None
     artifact_scope_key=key
+    from devpilot_core.application.pre_code_blocks import scope_key,load as load_block
+    block_key=scope_key(root,artifact_scope_key) if artifact_scope_key else False
+    if block_key and include_configuration:
+        spec=load_block(root);policy={**policy,'role_authorities':[*policy.get('role_authorities',[]),*spec['role_authorities']]}
     known={r['semantic_type'] for r in json.loads((Path(root)/'docs/validation/artifact_profiles.json').read_bytes())['authoring_bindings']['bindings']}
     routes={};denied=[];extensions={};ambiguous=set();parents={}
     for entry in policy.get('role_authorities',[]):
@@ -131,11 +144,11 @@ def resolve_catalogue(root,catalog,policy,*,audit_only=False,include_configurati
             raw=evidence.read_bytes();require(sha(raw)==entry['authority_sha256'],'E_ROLE_COMPETENCE_DRIFT');proof=json.loads(raw)
             require(proof['status']=='APPROVED' and proof['model_id']==mid and proof['model_version']==entry['model_version'] and proof['provider_id']==entry['provider_id'] and (audit_only or time.time()<proof['expires_at']),'E_ROLE_COMPETENCE_EXPIRED_OR_MISSING')
             is_extension=proof.get('qualification')==PILOT_EXTENSION
-            if is_extension and artifact_scope_key is not None and not _pilot_key_matches(proof,artifact_scope_key):
+            if is_extension and artifact_scope_key is not None and not _pilot_key_matches(proof,artifact_scope_key,root):
                 continue
             parent_sha=_pilot_extension(root,policy,entry,proof,audit_only=audit_only) if is_extension else None
             # A historical parent can support identity validation without granting its role in a new family.
-            parent_only=not is_extension and _exact_next_key(artifact_scope_key) and entry['authority_ref'] in NEXT_BASE_REFS and semantic not in proof.get('artifact_types',[])
+            parent_only=not is_extension and (_exact_next_key(artifact_scope_key) or block_key) and entry['authority_ref'] in NEXT_BASE_REFS and semantic not in proof.get('artifact_types',[])
             require(type(proof['artifact_types']) is list and bool(proof['artifact_types']) and set(proof['artifact_types'])<=known and (semantic is None or semantic in proof['artifact_types'] or parent_only) and (proof['competence_verified'] is True or is_extension) and proof['privacy_terms_verified'] is True and proof['license_verified'] is True and proof['retention_verified'] is True and proof['independent_evidence_refs'],'E_ROLE_GOVERNANCE_MISSING')
             require(set(entry['roles'])<=set(proof['roles']) and proof['price_ref']==entry['price_ref'] and proof['endpoint']==entry['endpoint'] and proof['secret_ref']==entry['secret_ref'],'E_ROLE_AUTHORITY_SCOPE')
             endpoint=urlsplit(entry['endpoint']);require(endpoint.scheme=='https' and endpoint.hostname and not endpoint.username and not endpoint.password and endpoint.port in (None,443) and not endpoint.query and not endpoint.fragment,'E_ROLE_ENDPOINT')
@@ -164,6 +177,8 @@ def resolve_catalogue(root,catalog,policy,*,audit_only=False,include_configurati
         base=routes.get(route_key) or parents.get(route_key) or {}
         if route_key not in ambiguous and base.get('proof_sha256')==parent_sha:routes[route_key]=extension
         else:denied.append({'id':extension['model_id'],'reason':'E_ROLE_PILOT_BASE_DRIFT'})
+    from .authoring_capacity_profile import extend_route
+    routes={k:extend_route(root,artifact_scope_key,v,audit_only=audit_only) for k,v in routes.items()}
     ROUTES.set(routes);return routes,denied
 
 def cost_upper(identity,input_tokens,output_tokens):

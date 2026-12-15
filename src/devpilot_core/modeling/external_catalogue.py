@@ -186,7 +186,8 @@ def _owner_scope_plan(root,workspace_id,authority_plan,request,actor):
     import time
     from .authoring_token_scope import SUCCESSOR_TECHNICAL_SCOPE
     require(type(request) is dict and set(request)=={'plan_sha256','max_micro_usd','expires_at','ordinary_risk_confirmed','data_authorized','dual_sample_not_required'},'E_UI_SCOPE_REQUEST')
-    require(workspace_id=='i42-validacion' and type(authority_plan) is dict and authority_plan.get('workspace_id')==workspace_id and authority_plan['artifact_key']['semantic_type'] in ('business-case','stakeholders','product-vision','mvp-scope'),'E_UI_SCOPE_PILOT_ONLY')
+    from devpilot_core.application.pre_code_blocks import scope_key
+    require(type(authority_plan) is dict and authority_plan.get('workspace_id')==workspace_id and (scope_key(root,authority_plan.get('artifact_key')) or (workspace_id=='i42-validacion' and authority_plan['artifact_key']['semantic_type'] in ('business-case','stakeholders','product-vision','mvp-scope'))),'E_UI_SCOPE_PILOT_ONLY')
     require(request['plan_sha256']==digest(authority_plan),'E_GATEWAY_SCOPE_PLAN_DRIFT')
     policy=strict_json((Path(root)/'.devpilot/modeling/external_provider_enablement_policy.json').read_bytes())['authoring_e_staging']
     from .authoring_role_binding import scope_decision
@@ -201,7 +202,18 @@ def _owner_scope_plan(root,workspace_id,authority_plan,request,actor):
     fields=('workspace_id','artifact_key','artifact_binding','source_set_sha256','cycle_revision','model_roles','role_binding_fingerprints','source_ids','strategy','max_refinements','max_external_dispatches')
     proof={k:authority_plan[k] for k in fields}
     proof.update(schema='IE-ARTIFACT-SINGLE-SCOPE/1',status='ACCEPTED_LIMITED_SCOPE',artifact_type=proof['artifact_key']['semantic_type'],risk='low',expires_at=expiry,dual_deferred_explicitly=True,calibration_accepted=False,max_initial_candidates=1,max_cycle_cost_usd=f'{cap//1000000}.{cap%1000000:06d}',technical_token_scope=SUCCESSOR_TECHNICAL_SCOPE,decision_id='UI-OWNER-'+digest({'plan':authority_plan,'request':request,'actor':actor})[:24],owner_actor=actor,owner_confirmation=request,reserve_at_decision_micro_usd=authority_plan['reserve_micro_usd'],scope_note='Owner authenticated; ordinary pilot only; no DUAL sample, material uncertainty or sensitive data; no automatic retry; no document approval or model dispatch by registration.')
-    raw=canonical(proof);h=sha(raw);ref='docs/validation/IE_UI_SCOPE_'+h[:24]+'.json'
+    if scope_key(root,authority_plan['artifact_key']):
+        from .authoring_token_scope import BLOCK_CAPACITY_CONTRACT,BLOCK_REQUEST_MAX
+        caps=authority_plan.get('role_reserve_micro_usd');initial=authority_plan.get('initial_reserve_micro_usd')
+        require(authority_plan.get('capacity_contract')==BLOCK_CAPACITY_CONTRACT and authority_plan.get('request_cost_ceiling_micro_usd')==BLOCK_REQUEST_MAX and type(caps) is dict and set(caps)==set(proof['model_roles']) and all(type(v) is int and 0<v<=BLOCK_REQUEST_MAX for v in caps.values()) and initial==sum(caps[k] for k in ('AUTHOR','EVALUATOR_PRIMARY'))==authority_plan['reserve_micro_usd'] and cap>=initial,'E_BLOCK_CAPACITY_PLAN_INVALID')
+        proof.update(capacity_contract=BLOCK_CAPACITY_CONTRACT,request_cost_ceiling_micro_usd=BLOCK_REQUEST_MAX,role_reserve_micro_usd=caps,initial_reserve_micro_usd=initial)
+        from .authoring_capacity_profile import profile,PROFILE_SHA256
+        capacity=profile(root,authority_plan['artifact_key'])
+        if capacity:
+            require(authority_plan.get('artifact_binding')==capacity['parent_artifact_binding'],'E_CAPACITY_PROFILE_DESCRIPTOR_DRIFT')
+            require(authority_plan.get('technical_capacity_sha256')==PROFILE_SHA256,'E_CAPACITY_PROFILE_RECONFIRM_REQUIRED')
+            proof['technical_capacity_sha256']=PROFILE_SHA256
+    raw=canonical(proof);h=sha(raw);ref='docs/validation/IE_UI_SCOPE_'+h[:24]+'.json' 
     return proof,raw,ref,_scope_value(proof,ref,h)
 
 def register(root,body,actor,*,workspace_id=None,authority_plan=None):

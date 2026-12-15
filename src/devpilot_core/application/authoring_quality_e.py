@@ -16,6 +16,11 @@ def context_parts(ctx):
 def q1_e(raw,ctx,*,completed,root):
     t,p,e=context_parts(ctx);sources={s['meta']['source_id']:s['literal_source_data'].encode() for s in e['sources']}
     findings=[{'code':c,'severity':s,'reason':r} for c,s,r in objective_findings(raw,completed=completed,headings=p['required_headings'],sources=sources,root=root)]
+    # Missing or empty RNF section is a material absence, not a cosmetic heading warning.
+    # Apply only to the requirements family and never infer semantic completeness from a heading.
+    if t.get('artifact_type')=='requirements-specification' and type(raw) is bytes:
+        from .pre_code_blocks import rnf_present
+        if not rnf_present(raw):findings.append({'code':'RNF_MATERIAL_SECTION_ABSENT','severity':'HIGH','reason':'No se identifica una sección RNF con contenido; no acredita suficiencia semántica.'})
     # Intent and semantic sufficiency need an actual evaluator. A REVIEW does
     # not prevent diagnostic Q2; it never grants acceptance by itself.
     hard=any(x['severity'] in ('HIGH','CRITICAL') for x in findings)

@@ -36,11 +36,12 @@ def selected_target(root=None,workspace=None):
 def _descriptor(root,ws,stage,selection):
     from .pre_code_catalog import PreCodeCatalog
     binding=PreCodeCatalog(root).binding(stage,ws)
-    key=ArtifactKey(ws,stage['semantic_type'],stage['mip_stage'],stage['mip_artifact_ids'][0])
+    key=ArtifactKey(ws,stage['semantic_type'],stage['mip_stage'],(stage['mip_artifact_ids'] or ['precode.'+stage['stage_id']])[0])
     value={'artifact_key':asdict(key),'catalog_selection':selection,
         'profile_id':stage['profile_id'],'profile_version':binding['profile_version'],'rubric_version':binding['rubric_version'],
         'profile_catalog_sha256':binding['catalog_sha256'],'stage_id':stage['stage_id'],'relative_path':stage['relative_path'],
         'dependency_profile_id':stage['dependency_profile_id'],'dependency_profile_version':stage['dependency_profile_version']}
+    if stage.get('dependency_contract_sha256'):value['dependency_contract_sha256']=stage['dependency_contract_sha256']
     target={**value,'binding_sha256':digest(value),'root':str(Path(root).resolve()),'label':stage['label']}
     return target
 
@@ -61,7 +62,8 @@ def operation_scope(service,principal,session,stage_id=None,*,require_current=Tr
     else:
         sid=stage_id or projection['current_stage_id'];catalog=service.pre_code_wizard.catalog
         stage=next((r for r in catalog['stages'] if r['stage_id']==sid),None)
-        require(stage and stage.get('operative') and stage.get('tranche')=='I02','E_ARTIFACT_STAGE_DENIED')
+        from .pre_code_blocks import common_stage
+        require(common_stage(stage),'E_ARTIFACT_STAGE_DENIED')
         visible=next(r for r in projection['stages'] if r['stage_id']==sid)
         require(not require_current or sid==projection['current_stage_id'],'E_ARTIFACT_STAGE_SKIP_DENIED')
         require(require_current or sid==projection['current_stage_id'] or visible['status']=='FROZEN','E_ARTIFACT_STAGE_SKIP_DENIED')
@@ -83,7 +85,9 @@ def validate_artifact_act(a):
         require(type(a.get('cycle_revision')) is int and a['cycle_revision']>=1,'E_ARTIFACT_REVISION_INVALID')
         require(a.get('response_safety_contract') in (None,'IE-E-RESPONSE-SAFETY/1'),'E_RESPONSE_SAFETY_CONTRACT')
         require(a.get('phase_reservation_contract') in (None,'IE-E-PHASE-RESERVATION/1'),'E_PHASE_CONTRACT_INVALID')
-        if a.get('phase_reservation_contract'):require(a['refinement'] is True and a['mode']==engine.SINGLE,'E_PHASE_SCOPE')
+        if a.get('phase_reservation_contract'):
+            from devpilot_core.modeling.authoring_capacity_profile import PROFILE_SHA256
+            require((a['refinement'] is True or a.get('technical_capacity_sha256')==PROFILE_SHA256) and a['mode']==engine.SINGLE,'E_PHASE_SCOPE')
     else:require('artifact_key' not in a,'E_ARTIFACT_BINDING_REQUIRED')
 
 
@@ -389,6 +393,11 @@ def new_cycle(service,principal,session,body):
 def source_impact(root,source_id,state):
     profiles=strict_json(legacy.read(root/legacy.DEPENDENCY))
     profiles=profiles.get('variants',[]) if selected_target() else profiles['profiles']
+    if selected_target():
+        from .pre_code_blocks import load as load_block
+        block=load_block(root)
+        if block and selected_target()['artifact_key']['workspace_id'] in block['workspace_ids']:
+            profiles=profiles+[row['dependency'] for row in block['stages']]
     affected={source_id};changed=True
     while changed:
         changed=False
@@ -397,12 +406,18 @@ def source_impact(root,source_id,state):
                 affected.add(profile['artifact_type']);changed=True
     from .pre_code_authority import STAGE_TYPES
     from .pre_code_catalog import PreCodeCatalog
-    catalogue=PreCodeCatalog(root).load(selected_target()['catalog_selection'] if selected_target() else None)
+    catalogs=PreCodeCatalog(root)
+    catalogue=catalogs.effective(catalogs.load(selected_target()['catalog_selection'] if selected_target() else None),selected_target()['artifact_key']['workspace_id'] if selected_target() else None)
     stages=[s['stage_id'] for s in sorted(catalogue['stages'],key=lambda s:s['order']) if STAGE_TYPES.get(s['stage_id'],s['stage_id']) in affected-{source_id}]
     # Historical technical dependencies are already defined by the wizard.
     # An affected Product Definition invalidates the downstream technical chain.
     if stages:
-        stages += [s['stage_id'] for s in sorted(catalogue['stages'],key=lambda s:s['order']) if s['order']>=4]
+        if catalogue.get('block_capability'):
+            impacted=set(stages)
+            for s in sorted(catalogue['stages'],key=lambda s:s['order']):
+                if any(p in impacted for p in s['depends_on']):impacted.add(s['stage_id'])
+            stages=[s['stage_id'] for s in sorted(catalogue['stages'],key=lambda s:s['order']) if s['stage_id'] in impacted]
+        else:stages += [s['stage_id'] for s in sorted(catalogue['stages'],key=lambda s:s['order']) if s['order']>=4]
     return {'source_id':source_id,'affected_artifact_types':sorted((affected-{source_id})|set(stages)),
         'topological_stage_ids':stages,
         'graph_sha256':sha(legacy.read(root/legacy.DEPENDENCY)),
@@ -508,6 +523,9 @@ def revoke_consent(service,principal,session,*,expected_binding,reason):
 def dependencies(root):
     target=selected_target(root)
     if target:
+        if target.get('dependency_contract_sha256'):
+            from .pre_code_blocks import dependency
+            return dependency(root,target)
         rows=[x for x in strict_json(legacy.read(root/legacy.DEPENDENCY)).get('variants',[]) if x['profile_id']==target['dependency_profile_id'] and x['profile_version']==target['dependency_profile_version'] and x['artifact_type']==target['artifact_key']['semantic_type']]
         require(len(rows)==1,'E_DEPENDENCY_DRIFT');return rows[0]
     rows=[x for x in strict_json(legacy.read(root/legacy.DEPENDENCY))['profiles'] if x['artifact_type']=='product-vision']
@@ -517,7 +535,10 @@ def dependencies(root):
 # source limit. Keep legacy/D/local intake boundaries unchanged. The estimator
 # uses ceil(UTF-8 bytes / 4); the exact prompt and wire limits remain separate.
 def _upstream_byte_limit(root, *, external=False):
-    if not external or not selected_target():
+    target=selected_target()
+    if target and target.get('dependency_contract_sha256'):
+        return min(200000,4*dependencies(root)['max_context_tokens'])
+    if not external or not target:
         return 24000
     tokens=dependencies(root)['max_context_tokens']
     require(type(tokens) is int and tokens>0,'E_CONTEXT_PROFILE_BUDGET_INVALID')
@@ -562,14 +583,19 @@ def blocked_projection(base,service,principal,ws,error):
     require(a.get('workspace_id')==ws and a.get('root')==str(root) and a.get('target')==str(target) and a.get('actor_id')==principal.actor_id,'E_ACT_IDENTITY_DENIED')
     diag=diagnose_act(root,ws,target,legacy.read(root/legacy.REG),legacy.read(target/'.devpilot/bootstrap-execution.json'),a,actor_id=principal.actor_id)
     consent=consent_projection(act,a,h,authority_valid=False)
-    status='CONSENT_REVOKED' if consent['revoked'] else 'EXPIRED' if consent['expired'] else 'SOURCE_CHANGED' if 'SOURCE' in error or 'E_DEPENDENCY_AUTHORITY' in error else 'RECONFIRM_REQUIRED' if 'RECONFIRM' in error else 'AUTHORITY_DRIFT'
+    capacity=any(k in error for k in ('ENVELOPE_INSUFFICIENT','E_CONTEXT_CAP','E_UPSTREAM_BUDGET','E_CONTEXT_OR_ROUTE_CAP','E_Q2_CAPACITY','CONTEXT_INSUFFICIENT','E_INSUFFICIENT_CYCLE_BUDGET','E_PHASE_ROLE_ENVELOPE'))
+    status='CONSENT_REVOKED' if consent['revoked'] else 'EXPIRED' if consent['expired'] else 'E_PREFLIGHT_BLOCK' if capacity else 'SOURCE_CHANGED' if 'SOURCE' in error or 'E_DEPENDENCY_AUTHORITY' in error else 'RECONFIRM_REQUIRED' if 'RECONFIRM' in error else 'AUTHORITY_DRIFT' 
     state=WorkspaceEngineeringStateRepository(root,registry_path=legacy.REG).load(ws)
     ids=[x['artifact_type'] for x in dependencies(root)['required_upstream']];present={r.get('artifact_id') for r in state.artifacts}
     res=legacy._load_result(result,h) if result.exists() else None
-    actions=['reconfigure'] if not db.exists() and not result.exists() else ['inspect']
+    spent=False
     if db.exists():
-        rows=DurableAuthoringBudget(db,workspace=ws,cap=a['cap_micro_usd'],read_only=True).view()['attempts']
-        if rows and all(r['status'] in ('SETTLED','RELEASED') for r in rows):actions.append('new_cycle')
+        ledger=DurableAuthoringBudget(db,workspace=ws,cap=a['cap_micro_usd'],read_only=True)
+        spent=ledger.has_binding(h) if selected_target() else True
+    unspent=not spent and not result.exists()
+    actions=['reconfigure'] if unspent else ['inspect']
+    # A broken preflight is never sufficient evidence for proposing a new cycle.
+    # Existing attempts, including empty reservations, require ordinary recovery.
     confirmed=[];source_reason=None
     try:
         reader=AuthoringAuthorityReader(root,authority_pins={p:sha(legacy.read(root/p)) for p in legacy.PINS},enabled=True,runtime_registry_sha256=sha(legacy.read(root/legacy.REG)),runtime_workspace_root=target)
@@ -583,8 +609,8 @@ def blocked_projection(base,service,principal,ws,error):
         'mode':a.get('mode'),'refinement':a.get('refinement'),'refiner':a.get('refiner_model',a.get('author_model')),'budget_advisory':a.get('budget_advisory',False),'cap_micro_usd':a.get('cap_micro_usd'),
         'required_sources':[sid for sid in ids if sid not in present],'source_ids':ids,'obligations':profile_row(root)['obligations'],
         'evidence_links':a.get('evidence_links',[]),'allowed_actions':actions,
-        'authority_diagnostics':diag,'configuration_read_only':db.exists() or result.exists(),'result':res,
-        'next_action':'La configuración anterior se conserva. '+('Reconfirma explícitamente fuentes y consentimiento para crear un acto sucesor sin consumo.' if not db.exists() and not result.exists() else 'Consulta recibos e histórico; una etapa pendiente exige rebind gobernado, nunca reintento del intento enviado.')}
+        'authority_diagnostics':diag,'configuration_read_only':not unspent,'result':res,'preflight_reason':legacy.safe_error(ValueError(error)),
+        'next_action':'La configuración anterior se conserva. '+(legacy.safe_error(ValueError(error))+'. ' if capacity else '')+('Revisa capacidad y reconfirma fuentes y consentimiento para un acto sucesor sin consumo.' if unspent else 'Consulta recibos e histórico; una etapa pendiente exige rebind gobernado, nunca reintento del intento enviado.') }
 
 def _successor_project_cap(root,ws,act_path,db):
     # Read an existing aggregate cap; absence does not create a ledger.
@@ -812,7 +838,7 @@ def _configure(service,principal,session,body,*,expected_binding=None,successor=
         require(expected_binding==sha(old_raw),'E_ACT_STALE')
         if selected_target() and db.exists() and not successor:
             view=DurableAuthoringBudget(db,workspace=ws,cap=body['cap_micro_usd'],read_only=True).view()
-            require(not any(DurableAuthoringBudget(db,workspace=ws,cap=body['cap_micro_usd'],read_only=True).job_view(x['cycle'])['binding']==sha(old_raw) for x in view['attempts']),'E_EXISTING_JOB_NO_REPLACE')
+            require(not DurableAuthoringBudget(db,workspace=ws,cap=body['cap_micro_usd'],read_only=True).has_binding(sha(old_raw)),'E_EXISTING_JOB_NO_REPLACE')
         require(prior['actor_id']==principal.actor_id and prior['workspace_id']==ws and prior['root']==str(root) and prior['target']==str(target),'E_ACT_DRIFT')
         # New explicit consent may supersede an unspent act after a confirmed
         # source successor. A ledger/result can never be rebound this way.
@@ -829,7 +855,12 @@ def _configure(service,principal,session,body,*,expected_binding=None,successor=
         a['artifact_descriptor']={k:v for k,v in descriptor.items() if k not in ('root','label','binding_sha256')}
         a['cycle_revision']=(strict_json(old_raw).get('cycle_revision',0)+1) if old_raw else 1
         a['response_safety_contract']='IE-E-RESPONSE-SAFETY/1'
-        if body['refinement'] and body['mode']==engine.SINGLE:a['phase_reservation_contract']='IE-E-PHASE-RESERVATION/1'
+        from devpilot_core.modeling.authoring_capacity_profile import profile,PROFILE_SHA256
+        cap_profile=profile(root,a['artifact_key'])
+        if cap_profile:
+            require(a['artifact_binding_sha256']==cap_profile['parent_artifact_binding'],'E_CAPACITY_PROFILE_DESCRIPTOR_DRIFT')
+            a['technical_capacity_sha256']=PROFILE_SHA256
+        if (body['refinement'] or cap_profile) and body['mode']==engine.SINGLE:a['phase_reservation_contract']='IE-E-PHASE-RESERVATION/1'
 
     snapshot_reader=AuthoringAuthorityReader(root,authority_pins={p:sha(legacy.read(root/p)) for p in legacy.PINS},enabled=True,runtime_registry_sha256=sha(rr),runtime_workspace_root=target)
     source_snapshot,_=snapshot_reader._authorize_sources_snapshot(principal,ws,tuple(SourceRequest(ws,sid,records[sid]['sha256'],state.sequence) for sid in ids),max_total_bytes=_upstream_byte_limit(root,external=True))
@@ -891,7 +922,8 @@ def _prepare_context(root,ws,target,rr,a,h,principal,*,allow_audit_source_additi
     # facet relevance stays explicit and Q2 must determine semantic sufficiency.
     links,facets=navigation_links(a.get('evidence_links',[]),profile.obligations,sources,strategy=a['strategy'])
     brief=TaskBrief('authoring-'+h[:24] if selected_target() else 'pv-'+h[:24],AuthoringIntent(semantic_type(),'CREATE_NEW_DOCUMENT',profile.obligations,('No inventar aprobaciones, métricas, costos ni hechos no documentados.',)+(('No incluyas credenciales ni valores secretos, reales o de ejemplo; describe requisitos de seguridad sin valores de acceso.',) if a.get('response_safety_contract')=='IE-E-RESPONSE-SAFETY/1' else ()),profile.profile_version),('Redactar '+selected_target()['label']+' del proyecto activo') if selected_target() else 'Redactar Product Vision profesional del proyecto activo','Owner',('Distinguir hechos, propuestas y decisiones pendientes.','No confundir etiquetas internas del contexto con contenido del documento. Usa referencias físicas [[source-id:L1]] con el ID y línea reales.'),ids,facets,('OWNER-DECISIONS-PENDING',))
-    ctx=ContextPackV2Builder(root).build_authoring(authority=reader,principal=principal,key=key,binding=ProfileBinding(profile.catalog_sha256,profile.profile_version,profile.rubric_version),brief=brief,requests=requests,links=links,budget=ContextBudgetPlan(100000,6000 if a['schema']=='IE-D-WORKSPACE/1' else 50000,2000 if a['schema']=='IE-D-WORKSPACE/1' else engine.AUTHOR_CAP,h),enabled=True)
+    block=bool(selected_target() and selected_target().get('dependency_contract_sha256'))
+    ctx=ContextPackV2Builder(root).build_authoring(authority=reader,principal=principal,key=key,binding=ProfileBinding(profile.catalog_sha256,profile.profile_version,profile.rubric_version),brief=brief,requests=requests,links=links,budget=ContextBudgetPlan(300000 if block else 100000,75000 if block else 6000 if a['schema']=='IE-D-WORKSPACE/1' else 50000,2000 if a['schema']=='IE-D-WORKSPACE/1' else engine.AUTHOR_CAP,h),enabled=True)
     return ctx,meta
 
 def prepare(service,principal,session,*,allow_expired=False,allow_audit_source_additions=False):
@@ -953,10 +985,10 @@ def configuration_options(root):
     path=Path(root)/'outputs/pre_code_wizard/gsdlc_05_e'/ws/'state.json'
     state=strict_json(legacy.read(path,8_000_000)) if path.is_file() else {}
     selection=state.get('catalog_selection') if state else catalogs.bootstrap_selection(ws,context.active_workspace_root)
-    catalog=catalogs.load(selection)
+    catalog=catalogs.effective(catalogs.load(selection),ws)
     if catalog['schema_id']!=SUCCESSOR_SCHEMA:return _configuration_options(root)
     stage=next((s for s in sorted(catalog['stages'],key=lambda r:r['order']) if state.get('stages',{}).get(s['stage_id'],{}).get('status')!='FROZEN'),None)
-    if not stage or stage['tranche']!='I02':return {'models':[],'evaluation_modes':[],'reason':'FAMILY_EXTENSION_NOT_ENABLED','token_policy_loaded':True,'normal_gateway_constructed':True}
+    if not stage or 'IE_E' not in stage.get('allowed_modes',[]):return {'models':[],'evaluation_modes':[],'reason':'FAMILY_EXTENSION_NOT_ENABLED','token_policy_loaded':True,'normal_gateway_constructed':True}
     target=_descriptor(root,ws,stage,selection);token=_TARGET.set(target);roles=ARTIFACT_SCOPE.set(target)
     try:return _configuration_options(root)
     finally:_TARGET.reset(token);ARTIFACT_SCOPE.reset(roles)
@@ -1145,11 +1177,11 @@ def project(service,principal,session):
             return base|{'status':'CONFIGURE_E','allowed_actions':['configure'],'required_sources':[x for x in ids if x not in existing],'source_ids':ids,'obligations':profile_row(root)['obligations'],'business_need':parse_project_yaml_metadata(target/'.devpilot/project.yaml').get('business_need'),'workspace_id':ws,'next_action':'Confirma fuentes, política y egreso desde la UI. No se llama a modelos al guardar.'}
         a,h,ctx,auth=prepare(service,principal,session,allow_expired=True);roles=dict(auth.role_providers);author_request,caps=engine.plan(ctx,root=Path(a['root']),strategy=a['strategy'],refinement=a['refinement'],author_provider=roles['AUTHOR'],evaluator_provider=roles['EVALUATOR_PRIMARY'],mode=a['mode'],secondary_provider=roles.get('EVALUATOR_SECONDARY'),refiner_provider=roles.get('REFINER'),phased=bool(a.get('phase_reservation_contract')));res,selected=same_raw.current_result(path,h,ctx)
         _,_,ep=engine.quality.context_parts(ctx)
-        confirmed_sources=[{'id':x['meta']['source_id'],'text':x['literal_source_data'],'sha256':a['sources'][x['meta']['source_id']]['sha256'],'source_ref':a['sources'][x['meta']['source_id']]['source_ref']} for x in ep['sources']]
+        confirmed_sources=[{'id':x['meta']['source_id'],'text':x['literal_source_data'],'sha256':a['sources'][x['meta']['source_id']]['sha256'],'source_ref':a['sources'][x['meta']['source_id']]['source_ref'],'state':'REGISTERED_FROZEN'} for x in ep['sources']]
         ledger=DurableAuthoringBudget(db,workspace=ws,cap=a['cap_micro_usd'],read_only=True) if db.exists() else None;budget=ledger.view() if ledger else None
         rows=bound_attempts(ctx,auth,a,ledger);uncertain=any(x['status'] in ('INTENT','UNCERTAIN','BOUNDED') for x in rows)
         cancelled=bool(rows and ledger.job_view(rows[0]['cycle'])['cancelled'])
-        resume=None;preflight_error=None;preflight_report=None
+        resume=None;preflight_error=None;preflight_report=None;destination_problem=None
         phased=bool(a.get('phase_reservation_contract'))
         projection_only=bool(rows and (not phased or len(rows)==4 or (len(rows)==2 and res is None and all(x['status']=='SETTLED' for x in rows))) and all(x['status'] in ('SETTLED','RELEASED') for x in rows))
         if not uncertain and (time.time()<a['expires_at'] or projection_only) and not path.with_name('owner_review.json').exists():
@@ -1158,7 +1190,11 @@ def project(service,principal,session):
         projection_only=projection_only and bool(resume)
         ready=(not res or bool(resume)) and not uncertain and not preflight_error and (time.time()<a['expires_at'] or projection_only) and (auth.enabled or projection_only) and not cancelled
         if ready and not projection_only:
-            try:_,_,preflight_report=legacy.preflight_routes(root,a,ctx,auth,include_report=True)
+            try:
+                destination=service.pre_code_wizard.destination_preflight(workspace_id=ws,workspace_root=target,stage_id=stage_id())
+                if not destination.ok:destination_problem=_lifecycle_block_code('E_DESTINATION_PREFLIGHT_BLOCK',destination)
+                require(not destination_problem,destination_problem)
+                _,_,preflight_report=legacy.preflight_routes(root,a,ctx,auth,include_report=True)
             except Exception as exc:
                 ready=False;preflight_report=getattr(exc,'report',None);preflight_error=str(exc) if preflight_report else legacy.safe_error(exc)
         status='CONSENT_REVOKED' if not auth.enabled and not projection_only else 'READY_RESULT_REBUILD_NO_EGRESS' if ready and projection_only else 'READY_Q2_RESUME_NO_AUTHOR' if ready and resume else res['status'] if res else ('RECONCILIATION_REQUIRED' if uncertain else 'READY_E' if ready else 'E_PREFLIGHT_BLOCK' if preflight_error else 'E_ACT_EXPIRED')
@@ -1171,7 +1207,7 @@ def project(service,principal,session):
         if rp.exists():
             review=strict_json(legacy.read(rp,65536));require(res and review['binding']==h and review['result_sha256']==digest(res) and review['candidate_sha256']==res['fidelity']['raw_sha256'],'E_REVIEW_DRIFT')
         actions=['generate'] if ready else ['review'] if res and res.get('raw') and not review else []
-        if not res and not rows and (not db.exists() or selected_target()):actions.append('reconfigure')
+        if not res and not rows and (not db.exists() or selected_target() and not ledger.has_binding(h)):actions.append('reconfigure')
         rejected_author=bool(selected_target() and res and not res.get('raw') and res.get('author_receipt',{}).get('transport_error') in ('E_HTTP_STATUS_401','E_RESPONSE_SECRET_BLOCK') and any(r['role']=='AUTHOR' and r['status']=='REJECTED_HELD' for r in rows))
         if rejected_author and all(r['status'] in ('REJECTED_HELD','RELEASED') for r in rows):actions.append('new_cycle')
         elif ledger and rows and all(r['status'] in ('SETTLED','RELEASED') for r in rows):
@@ -1182,13 +1218,24 @@ def project(service,principal,session):
             if err=='E_HTTP_STATUS_401':actions.append('acknowledge_auth_rejection')
             elif err=='E_RESPONSE_SECRET_BLOCK' and all(r['role']=='AUTHOR' or r['status'] in ('RESERVED','RELEASED') for r in rows):actions.append('acknowledge_secret_rejection')
         if review and res['status'] in ('E_OPERATIONAL_PILOT_WITH_FINDINGS','E_DUAL_QUALITY_ACCEPTED') and budget and all(x['status'] in ('SETTLED','RELEASED') for x in rows):
-            actions.append('transfer')
+            destination=service.pre_code_wizard.destination_preflight(workspace_id=ws,workspace_root=target,stage_id=stage_id())
+            if destination.ok:actions.append('transfer')
+            else:
+                destination_problem=_lifecycle_block_code('E_DESTINATION_PREFLIGHT_BLOCK',destination)
+                base['next_action']=destination_problem
         base=base|{'consent':consent_projection(act,a,h,authority_valid=True),'authority_diagnostics':diagnose_act(root,ws,target,rr,rc,a,actor_id=principal.actor_id)}
-        base['configuration_read_only']=bool(rows or res or uncertain) and not rejected_author
+        base['configuration_read_only']=bool(rows or res or uncertain or ledger and ledger.has_binding(h)) and not rejected_author
         # Only a configured, unspent exact cycle can be proposed for a future
         # independent material act. This read never grants or renews consent.
-        capacity_block=False
-        if selected_target() and semantic_type() in ('product-vision','mvp-scope') and not rows and not res and a['mode']==engine.SINGLE:
+        from devpilot_core.modeling.authoring_token_scope import block_capacity,reservation_minimum,BLOCK_CAPACITY_CONTRACT,BLOCK_REQUEST_MAX
+        minimum=reservation_minimum(root,caps,phased=phased,key=a.get('artifact_key'))
+        block=block_capacity(root,a.get('artifact_key'))
+        capacity_block=bool(destination_problem)
+        if block and not rows and not res and budget and minimum>min(budget['remaining_micro_usd'],max(0,2000000-ledger.rejected_hold_for_artifact(a['artifact_key']))):
+            capacity_block=True;ready=False;status='E_PREFLIGHT_BLOCK';preflight_error='E_INSUFFICIENT_CYCLE_BUDGET';actions=[x for x in actions if x!='generate']
+        if ledger and ledger.has_binding(h) and not rows:
+            capacity_block=True;ready=False;status='E_PREFLIGHT_BLOCK';preflight_error='E_CYCLE_RECONCILIATION_REQUIRED';actions=[x for x in actions if x!='generate']
+        if selected_target() and (semantic_type() in ('product-vision','mvp-scope') or selected_target().get('dependency_contract_sha256')) and not rows and not res and a['mode']==engine.SINGLE:
             from devpilot_core.modeling.authoring_token_scope import successor_refinement_input_upper,phase_role_input_upper,check_successor_q2_capacity,ERoutePreflightDenied,evaluation_capacity_scenarios
             future={role:(provider,engine.REFINE_CAP if role=='REFINER' else engine.EVAL_CAP) for role,provider in auth.role_providers if role!='AUTHOR'}
             inputs=phase_role_input_upper(root,author_request,future) if phased else {role:successor_refinement_input_upper(root,author_request,future) for role in future}
@@ -1205,7 +1252,10 @@ def project(service,principal,session):
             base['authority_plan']={'workspace_id':ws,'artifact_key':a['artifact_key'],'artifact_binding':a['artifact_binding_sha256'],
                 'source_set_sha256':auth.source_set_sha256,'cycle_revision':a['cycle_revision']+1,'model_roles':{role:MODELS[route][0] for role,route in auth.role_providers},
                 'role_binding_fingerprints':a['role_binding_fingerprints'],'source_ids':list(a['sources']),'strategy':a['strategy'],'max_refinements':int(a['refinement']),
-                'max_external_dispatches':2+2*int(a['refinement']),'reserve_micro_usd':sum(caps.values()),'remaining_micro_usd':min(budget['remaining_micro_usd'],max(0,2000000-ledger.rejected_hold_for_artifact(a['artifact_key']))) if budget and ledger.rejected_hold_for_artifact(a['artifact_key']) else budget['remaining_micro_usd'] if budget else a['cap_micro_usd']}
+                'max_external_dispatches':2+2*int(a['refinement']),'reserve_micro_usd':minimum,'remaining_micro_usd':min(budget['remaining_micro_usd'],max(0,2000000-ledger.rejected_hold_for_artifact(a['artifact_key']))) if budget and ledger.rejected_hold_for_artifact(a['artifact_key']) else budget['remaining_micro_usd'] if budget else a['cap_micro_usd']}
+            if block:
+                base['authority_plan'].update(capacity_contract=BLOCK_CAPACITY_CONTRACT,request_cost_ceiling_micro_usd=BLOCK_REQUEST_MAX,role_reserve_micro_usd=caps,initial_reserve_micro_usd=caps['AUTHOR']+caps['EVALUATOR_PRIMARY'])
+                if a.get('technical_capacity_sha256'):base['authority_plan']['technical_capacity_sha256']=a['technical_capacity_sha256']
             base['authority_plan_sha256']=digest(base['authority_plan'])
         if res and ledger:
             evaluation=same_raw.preview(root,a,h,ctx,auth,ledger,legacy._load_result(path,h))
@@ -1230,7 +1280,7 @@ def project(service,principal,session):
         elif res and res.get('transport_diagnostic'):
             base['next_action']=('Respuesta bloqueada por SecretGuard en ' if res['transport_diagnostic']=='E_RESPONSE_SECRET_BLOCK' else 'Fallo de transporte en ')+str(res.get('failed_role'))+': '+str(res['transport_diagnostic'])+'. Conserva el candidato existente y usa Recovery; no regeneres.'
         elif time.time()>=a['expires_at'] and not projection_only:status='EXPIRED'
-        return base|{'preflight_report':preflight_report,'status':status,'workspace_id':ws,'author':a.get('author_model',MODELS[roles['AUTHOR']][0]),'evaluator':a.get('evaluator_model',MODELS[roles['EVALUATOR_PRIMARY']][0]),'strategy':a['strategy'],'mode':a['mode'],'secondary_evaluator':a.get('secondary_evaluator'),'binding_sha256':h,'source_set_sha256':auth.source_set_sha256,'reserve_micro_usd':sum(caps.values()),'cap_micro_usd':a['cap_micro_usd'],'remaining_micro_usd':budget['remaining_micro_usd'] if budget else a['cap_micro_usd'],'refinement':a['refinement'],'refiner':a.get('refiner_model',a.get('author_model')),'budget_advisory':a.get('budget_advisory',False),'base_estimate_micro_usd':caps['AUTHOR']+caps['EVALUATOR_PRIMARY'],'budget_status':('EXISTING_RESERVATION_Q2' if resume else 'RESERVATION_READY') if ready else status,'network_enabled':ready and not projection_only,'allowed_actions':actions,'result':res,'budget':budget,'owner_review':review,'required_sources':[],'confirmed_sources':confirmed_sources,'source_ids':list(a['sources']),'obligations':profile_row(root)['obligations'],'evidence_links':a.get('evidence_links',[]),'next_action':('Continuar las etapas pendientes; no se repetirán recibos conciliados.' if resume else 'Continuar el trabajo persistido sin repetir llamadas conciliadas.' if rows else 'Configuración guardada. Puedes generar un candidato cuando hayas revisado las fuentes y la reserva.') if ready else preflight_error or base.get('next_action') or 'Consultar evidencia y revisar.'}
+        return base|{'cycle_authorized_max_micro_usd':preflight_report.get('cycle_authorized_max_micro_usd') if preflight_report and ready and preflight_report.get('all_stages_compatible') else None,'preflight_report':preflight_report,'status':status,'workspace_id':ws,'author':a.get('author_model',MODELS[roles['AUTHOR']][0]),'evaluator':a.get('evaluator_model',MODELS[roles['EVALUATOR_PRIMARY']][0]),'strategy':a['strategy'],'mode':a['mode'],'secondary_evaluator':a.get('secondary_evaluator'),'binding_sha256':h,'source_set_sha256':auth.source_set_sha256,'reserve_micro_usd':preflight_report.get('cycle_authorized_max_micro_usd',minimum) if block and ready and preflight_report else minimum if block else sum(caps.values()),'cap_micro_usd':a['cap_micro_usd'],'remaining_micro_usd':budget['remaining_micro_usd'] if budget else a['cap_micro_usd'],'refinement':a['refinement'],'refiner':a.get('refiner_model',a.get('author_model')),'budget_advisory':a.get('budget_advisory',False),'base_estimate_micro_usd':caps['AUTHOR']+caps['EVALUATOR_PRIMARY'],'budget_status':('EXISTING_RESERVATION_Q2' if resume else 'RESERVATION_READY') if ready else status,'network_enabled':ready and not projection_only,'allowed_actions':actions,'result':res,'budget':budget,'owner_review':review,'required_sources':[],'confirmed_sources':confirmed_sources,'source_ids':list(a['sources']),'obligations':profile_row(root)['obligations'],'evidence_links':a.get('evidence_links',[]),'next_action':('Continuar las etapas pendientes; no se repetirán recibos conciliados.' if resume else 'Continuar el trabajo persistido sin repetir llamadas conciliadas.' if rows else 'Configuración guardada. Puedes generar un candidato cuando hayas revisado las fuentes y la reserva.') if ready else preflight_error or base.get('next_action') or 'Consultar evidencia y revisar.'}
     except Exception as e:
         if ws and paths(service.root,ws)[0].is_file():
             try:return blocked_projection(base,service,principal,ws,str(e))
@@ -1271,16 +1321,23 @@ def command(service,principal,session,*,expected_binding,phase_confirmation=None
             if selected_target():require(prior.get('status') in ('E_OPERATIONAL_PILOT_WITH_FINDINGS','E_DUAL_QUALITY_ACCEPTED'),'E_ATTEMPT_ALREADY_RECORDED_READ_ONLY')
             return project(service,principal,session)
         current_rows=bound_attempts(ctx,auth,a,ledger)
+        require(not ledger or not ledger.has_binding(auth.binding_sha256) or bool(current_rows),'E_CYCLE_RECONCILIATION_REQUIRED')
         projection_only=bool(resume and current_rows and (not phased or len(current_rows)==4 or (len(current_rows)==2 and prior is None and all(x['status']=='SETTLED' for x in current_rows))) and all(x['status'] in ('SETTLED','RELEASED') for x in current_rows))
         require(time.time()<a['expires_at'] or projection_only,'E_ACT_EXPIRED')
         if not projection_only:
+            destination=service.pre_code_wizard.destination_preflight(workspace_id=auth.workspace,workspace_root=Path(a['target']),stage_id=stage_id())
+            require(destination.ok,_lifecycle_block_code('E_DESTINATION_PREFLIGHT_BLOCK',destination))
             require(auth.enabled,'E_CONSENT_REVOKED');legacy.preflight_routes(root,a,ctx,auth)
         ledger=ledger or DurableAuthoringBudget(db,workspace=auth.workspace,cap=a['cap_micro_usd'])
         if selected_target():
             held=ledger.rejected_hold_for_artifact(a['artifact_key'])
             if held:
                 roles=dict(auth.role_providers);_,planned=engine.plan(ctx,root=root,strategy=a['strategy'],refinement=a['refinement'],author_provider=roles['AUTHOR'],evaluator_provider=roles['EVALUATOR_PRIMARY'],mode=a['mode'],secondary_provider=roles.get('EVALUATOR_SECONDARY'),refiner_provider=roles.get('REFINER'),phased=bool(a.get('phase_reservation_contract')))
-                require(held+sum(planned.values())<=2000000,'E_REJECTED_HOLD_ARTIFACT_CAP')
+                from devpilot_core.modeling.authoring_token_scope import reservation_minimum,block_capacity
+                if block_capacity(root,a.get('artifact_key')):
+                    grant=legacy.LiveDispatch(service,principal,session,workspace_mode=True).limited_authority(auth)
+                    require(grant and held+grant['max_micro_usd']<=2000000,'E_REJECTED_HOLD_ARTIFACT_CAP')
+                else:require(held+reservation_minimum(root,planned,phased=phased,key=a.get('artifact_key'))<=2000000,'E_REJECTED_HOLD_ARTIFACT_CAP')
         require(not any(x['status'] in ('INTENT','UNCERTAIN','BOUNDED') for x in bound_attempts(ctx,auth,a,ledger)),'E_ATTEMPT_RECONCILIATION_REQUIRED')
         prior_raw=legacy.read(path,8_000_000) if prior is not None else None
         if prior_raw is not None:
@@ -1310,6 +1367,14 @@ def review(service,principal,session,*,expected_binding,expected_sha256,expected
     rp=same_raw.review_path(selected)
     if not rp.exists():legacy._write_new(rp,canonical({'binding':h,'candidate_sha256':expected_sha256,'result_sha256':digest(res),'actor_id':principal.actor_id,'status':'REVIEW_OBSERVED_NOT_APPROVED','timestamp':int(time.time()),'source_write_allowed':False,'model_calls':0}))
     return project(service,principal,session)
+
+
+def _lifecycle_block_code(prefix,outcome):
+    # Expose only the safe, stable internal finding identifier. Never include
+    # document content, credentials, paths or unconstrained exception text.
+    code=next((f.id for f in outcome.findings if f.severity.value in ('block','fail','error')
+               and re.fullmatch(r'[A-Z0-9_]{1,80}',f.id)),None)
+    return prefix+(' : '+code if code else '')
 
 
 def transfer(service,principal,session,*,expected_binding,expected_sha256):
@@ -1342,6 +1407,8 @@ def transfer(service,principal,session,*,expected_binding,expected_sha256):
         require(draft_text[len(prefix):]==text,'E_ENVELOPE_BODY_DRIFT')
         receipt={'schema':'IE-E-TRANSFER/1','binding':h,'result_sha256':digest(res),'candidate_sha256':raw_sha,'draft_sha256':draft_sha,'metadata_prefix_sha256':sha(prefix.encode()),'metadata_prefix_bytes':len(prefix.encode()),'quality_scope':res['status'],'source_set_sha256':auth.source_set_sha256,'owner_approved':False}
         if selected_target():receipt.update(artifact_key=a['artifact_key'],artifact_binding_sha256=a['artifact_binding_sha256'],stage_id=stage_id(),cycle=res['cycle'],cycle_revision=a['cycle_revision'])
+        if selected_target() and selected_target().get('dependency_contract_sha256'):
+            receipt['dependency_contract_sha256']=selected_target()['dependency_contract_sha256'];receipt['source_pins']=a['sources']
         if row.get('status')=='FROZEN' and row.get('upstream_revalidation_required'):
             plan_source_revalidation(service,principal,session,{'stage_id':stage_id(),'content':draft_text,'confirmed':True,'reason':'Sucesor profesional con nueva evaluación completa del candidato actual.'},quality_receipt=receipt)
             return project(service,principal,session)
@@ -1350,7 +1417,7 @@ def transfer(service,principal,session,*,expected_binding,expected_sha256):
             return project(service,principal,session)
         roles=list(service.rbac.canonical_roles(principal));require(bool(roles),'E_OWNER_ROLE')
         outcome=svc.save_draft(stage_id=stage_id(),content=draft_text,mode='IMPORT',actor=principal.actor_id,actor_role=roles[0],session_principal=principal.actor_id,effective_roles=roles,workspace_scopes=list(principal.workspace_scopes),e_import_receipt=receipt)
-        require(outcome.ok,'E_LIFECYCLE_DRAFT_BLOCK')
+        require(outcome.ok,_lifecycle_block_code('E_LIFECYCLE_DRAFT_BLOCK',outcome))
         require(outcome.data['stage']['content_sha256']==draft_sha,'E_LIFECYCLE_RAW_DRIFT')
         return project(service,principal,session)
     finally:legacy._LOCK.release()
@@ -1438,7 +1505,7 @@ def configure_d(service,principal,session,body):
     if path.exists():return project_d(service,principal,session)
     state,records,_,ids=_configure_sources(root,ws,target,rr,r,principal,{'sources':body['sources'],'strategy':body.get('strategy','A0')})
     reader=AuthoringAuthorityReader(root,authority_pins={p:sha(legacy.read(root/p)) for p in legacy.PINS},enabled=True,runtime_registry_sha256=sha(rr),runtime_workspace_root=target)
-    snapshot,_=reader._authorize_sources_snapshot(principal,ws,tuple(SourceRequest(ws,s,records[s]['sha256'],state.sequence) for s in ids),max_total_bytes=24000)
+    snapshot,_=reader._authorize_sources_snapshot(principal,ws,tuple(SourceRequest(ws,s,records[s]['sha256'],state.sequence) for s in ids),max_total_bytes=_upstream_byte_limit(root))
     descriptor=selected_target();now=int(time.time())
     from devpilot_core.workspace.runtime_project_context import workspace_authority_binding
     a={'schema':'IE-D-WORKSPACE/1','root':str(root),'workspace_id':ws,'target':str(target),'actor_id':principal.actor_id,
@@ -1536,6 +1603,9 @@ def command_d(service,principal,session,*,action='generate',job_id='',revision=N
         require(action=='generate' and time.time()<a['expires_at'],'D_ACTION_OR_EXPIRY_DENIED')
         current=service.pre_code_wizard.status(effective_roles=list(service.rbac.canonical_roles(principal)),workspace_scopes=list(principal.workspace_scopes)).data['pre_code']
         require(next(s for s in current['stages'] if s['stage_id']==stage_id())['status']=='MISSING','D_DRAFT_OCCUPIED')
+        root,ws,target,_,_,_=scope(service,principal,session)
+        destination=service.pre_code_wizard.destination_preflight(workspace_id=ws,workspace_root=target,stage_id=stage_id())
+        require(destination.ok,_lifecycle_block_code('D_DESTINATION_PREFLIGHT_BLOCK',destination))
         job=fw.plan_authoring_d(workspace_id=a['workspace_id'],actor_id=principal.actor_id,act_sha256=h,request_sha256=request.request_sha256,idempotency_key='artifact-d-'+h,enabled=True)
         def recheck():require(prepare_d(service,principal,session)[1]==h,'D_LIVE_BINDING_DRIFT')
         execute_claimed_d(fw,job,ctx,router,ledger,policy,request,slots,author_ref=principal.actor_id,expires_at=min(a['expires_at'],int(time.time())+300),authorize_dispatch=recheck)
@@ -1554,4 +1624,4 @@ def transfer_d(service,principal,session,*,expected_binding,expected_sha256):
         require(row.get('derivation')==receipt and row.get('content_sha256')==receipt['draft_sha256'],'D_DRAFT_NO_REPLACE');return project_d(service,principal,session)
     roles=list(service.rbac.canonical_roles(principal))
     outcome=wizard.save_draft(stage_id=stage_id(),content=content,mode='IMPORT',actor=principal.actor_id,actor_role=roles[0],session_principal=principal.actor_id,effective_roles=roles,workspace_scopes=list(principal.workspace_scopes),e_import_receipt=receipt)
-    require(outcome.ok,'D_COMMON_LIFECYCLE_BLOCK');return project_d(service,principal,session)
+    require(outcome.ok,_lifecycle_block_code('D_COMMON_LIFECYCLE_BLOCK',outcome));return project_d(service,principal,session)

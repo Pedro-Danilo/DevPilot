@@ -33,6 +33,23 @@ def _pinned(root,reference,fingerprint):
 
 
 SUCCESSOR_TECHNICAL_SCOPE='IE-E-SUCCESSOR-BOUNDED/1'
+BLOCK_CAPACITY_CONTRACT='IE-E-BLOCK-CAPACITY/1'
+BLOCK_REQUEST_MAX=1_000_000
+
+def block_capacity(root,key=None):
+    from .authoring_role_binding import ARTIFACT_SCOPE
+    from devpilot_core.application.pre_code_blocks import scope_key
+    target=ARTIFACT_SCOPE.get()
+    return bool(root is not None and scope_key(root,key if key is not None else target['artifact_key'] if target else None))
+
+def reservation_minimum(root,caps,*,phased=False,key=None):
+    return sum(caps[k] for k in ('AUTHOR','EVALUATOR_PRIMARY')) if phased and block_capacity(root,key) else sum(caps.values())
+
+def request_ceiling(root,policy):
+    limit=policy.scopes['request'].max_cost_usd
+    normal=int(Decimal(str(limit))*1000000) if limit is not None else 10**18
+    return BLOCK_REQUEST_MAX if block_capacity(root) else normal
+
 
 
 def _successor_technical_scope(root,binding,auth):
@@ -63,13 +80,19 @@ def _successor_technical_scope(root,binding,auth):
     expected={'AUTHOR','EVALUATOR_PRIMARY'}|({'REFINER','REEVAL_PRIMARY'} if binding['refinement'] else set())
     require(set(dict(auth.role_providers))==expected and len(auth.role_providers)==len(expected)==original['max_external_dispatches'],'E_TOKEN_SCOPE_ROLE_MODEL_MISMATCH')
     require(original['role_binding_fingerprints']==binding['role_binding_fingerprints']=={role:role_fingerprint(route) for role,route in auth.role_providers},'E_TOKEN_SCOPE_ROLE_BINDING_DRIFT')
-    output={};role_routes={}
+    from .authoring_capacity_profile import route_limit,extended,PROFILE_SHA256,profile
+    output={};role_routes={};input_limits={}
     for role,identity in auth.role_providers:
         auth.check(role,identity);route=resolved_route(identity)
         limit=AUTHOR_CAP if role=='AUTHOR' else REFINE_CAP if role=='REFINER' else EVAL_CAP
-        require(route and not route.get('audit_only') and role in route['roles'] and original['model_roles'].get(role)==MODELS[identity][0] and route['max_input_tokens']>=MAX_INPUT and route['max_output_tokens']>=limit and route['context_tokens']>=MAX_INPUT+limit,'E_TOKEN_SCOPE_PROVIDER_ENVELOPE_EXCEEDED')
-        output[role]=limit;role_routes[role]=route['access_route']
-    proof={'max_input_upper_per_role':MAX_INPUT,'max_output_by_role':output,'max_theoretical_total_tokens_per_request':MAX_INPUT+max(output.values()),'max_theoretical_total_tokens_per_cycle':MAX_INPUT*len(output)+sum(output.values()),'max_external_dispatches':len(output)}
+        incoming=route_limit(identity)
+        require(route and not route.get('audit_only') and role in route['roles'] and original['model_roles'].get(role)==MODELS[identity][0] and incoming>=MAX_INPUT and route['max_output_tokens']>=limit and route['context_tokens']>=incoming+limit,'E_TOKEN_SCOPE_PROVIDER_ENVELOPE_EXCEEDED')
+        output[role]=limit;role_routes[role]=route['access_route'];input_limits[role]=incoming
+    proof={'max_input_upper_per_role':max(input_limits.values()),'max_output_by_role':output,'max_theoretical_total_tokens_per_request':max(input_limits[r]+output[r] for r in output),'max_theoretical_total_tokens_per_cycle':sum(input_limits.values())+sum(output.values()),'max_external_dispatches':len(output)}
+    if any(extended(p) for _,p in auth.role_providers):
+        require(profile(root,key)['parent_artifact_binding']==binding['artifact_binding_sha256'],'E_CAPACITY_PROFILE_DESCRIPTOR_DRIFT')
+        require(all(extended(p) for _,p in auth.role_providers) and original.get('technical_capacity_sha256')==binding.get('technical_capacity_sha256')==PROFILE_SHA256 and phased_binding(binding),'E_CAPACITY_PROFILE_RECONFIRM_REQUIRED')
+        proof.update(technical_capacity_sha256=PROFILE_SHA256,max_input_by_role=input_limits)
     return {'proof':proof,'parent':original,'sha256':digest({'schema':SUCCESSOR_TECHNICAL_SCOPE,'parent':parent_hash,'proof':proof,'role_routes':role_routes}),'parent_sha256':parent_hash,'role_access_routes':role_routes,'access_routes':{}}
 
 
@@ -125,7 +148,7 @@ def successor_refinement_input_upper(root,author,future):
     def micro(scope):
         cost=policy.scopes[scope].max_cost_usd
         return int(Decimal(str(cost))*1000000) if cost is not None else 10**18
-    request_limit=micro('request');cycle_limit=min(micro(s) for s in BUDGET_SCOPES if s!='request')
+    request_limit=request_ceiling(root,policy);cycle_limit=min(micro(s) for s in BUDGET_SCOPES if s!='request')
     def fits(n):
         caps=[cost_upper(provider,n,output) for provider,output in future.values()]
         return author.cap()<=request_limit and all(v<=request_limit for v in caps) and author.cap()+sum(caps)<=cycle_limit
@@ -149,11 +172,17 @@ def phase_role_input_upper(root,author,future):
     from .authoring_e import MAX_INPUT
     from .authoring_role_binding import cost_upper
     policy=TokenBudgetPolicy.load(root)
-    limit=policy.scopes['request'].max_cost_usd
-    max_cost=int(Decimal(str(limit))*1000000) if limit is not None else 10**18
-    result={'EVALUATOR_PRIMARY':successor_refinement_input_upper(root,author,{'EVALUATOR_PRIMARY':future['EVALUATOR_PRIMARY']})}
-    for role in ('REFINER','REEVAL_PRIMARY'):
-        provider,output=future[role];lo=0;hi=MAX_INPUT
+    max_cost=request_ceiling(root,policy)
+    from .authoring_capacity_profile import extended,route_limit
+    is_extended=extended(author.provider)
+    if is_extended:
+        require(all(extended(p) for p,_ in future.values()),'E_CAPACITY_PROFILE_MIXED_ROUTES')
+        require(author.cap()<=max_cost,'E_PHASE_ROLE_ENVELOPE')
+    result={} if is_extended else {'EVALUATOR_PRIMARY':successor_refinement_input_upper(root,author,{'EVALUATOR_PRIMARY':future['EVALUATOR_PRIMARY']})}
+    for role,(provider,output) in future.items():
+        if role in result:continue
+        lo=0;hi=route_limit(provider) if is_extended else MAX_INPUT
+        if is_extended:hi=min(hi,phase_token_limit(root)-output)
         while lo<hi:
             mid=(lo+hi+1)//2
             if cost_upper(provider,mid,output)<=max_cost:lo=mid
@@ -173,23 +202,27 @@ def token_plan(root,binding,auth,author,caps,*,context_sha256):
     from .authoring_e import MAX_INPUT
     from devpilot_core.application.authoring_engine_e import EVAL_CAP,REFINE_CAP
     proof=grant['proof'];roles={}
-    require(proof['max_input_upper_per_role']<=MAX_INPUT and len(caps)<=proof['max_external_dispatches'],'E_TOKEN_SCOPE_PLAN_LIMIT')
+    from .authoring_capacity_profile import route_limit,PROFILE_SHA256
+    require(proof['max_input_upper_per_role']<=max(route_limit(p) for _,p in auth.role_providers) and len(caps)<=proof['max_external_dispatches'],'E_TOKEN_SCOPE_PLAN_LIMIT')
     future_input=MAX_INPUT
-    if not phased_binding(binding) and 'role_access_routes' in grant and (binding['refinement'] or binding.get('artifact_key',{}).get('semantic_type') in ('product-vision','mvp-scope')):
+    if not phased_binding(binding) and 'role_access_routes' in grant and (binding['refinement'] or binding.get('artifact_key',{}).get('semantic_type') in ('product-vision','mvp-scope') or binding.get('artifact_descriptor',{}).get('dependency_contract_sha256')):
         future_input=successor_refinement_input_upper(root,author,{role:(provider,REFINE_CAP if role=='REFINER' else EVAL_CAP) for role,provider in auth.role_providers if role!='AUTHOR'})
     phase=phased_binding(binding)
     if phase:
-        require('role_access_routes' in grant and binding['mode']=='SINGLE_PILOT_UNCALIBRATED' and binding['refinement'],'E_PHASE_SCOPE')
+        require('role_access_routes' in grant and binding['mode']=='SINGLE_PILOT_UNCALIBRATED' and (binding['refinement'] or proof.get('technical_capacity_sha256')==PROFILE_SHA256),'E_PHASE_SCOPE')
         phase_inputs=phase_role_input_upper(root,author,{role:(provider,REFINE_CAP if role=='REFINER' else EVAL_CAP) for role,provider in auth.role_providers if role!='AUTHOR'})
     for role,provider in auth.role_providers:
         incoming=author.upper() if role=='AUTHOR' else phase_inputs[role] if phase else future_input
         outgoing=author.output_cap if role=='AUTHOR' else REFINE_CAP if role=='REFINER' else EVAL_CAP
-        require(incoming<=proof['max_input_upper_per_role'] and outgoing<=proof['max_output_by_role'][role] and incoming+outgoing<=proof['max_theoretical_total_tokens_per_request'],'E_TOKEN_SCOPE_ROLE_ENVELOPE_EXCEEDED')
+        require(incoming<=proof.get('max_input_by_role',{}).get(role,proof['max_input_upper_per_role']) and outgoing<=proof['max_output_by_role'][role] and incoming+outgoing<=proof['max_theoretical_total_tokens_per_request'],'E_TOKEN_SCOPE_ROLE_ENVELOPE_EXCEEDED')
         roles[role]={'provider':provider,'input_upper':incoming,'output_upper':outgoing,'total_upper':incoming+outgoing,'cost_reserve_micro_usd':caps[role]}
+    if block_capacity(root,binding.get('artifact_key')):
+        parent=grant['parent']
+        require(parent.get('capacity_contract')==BLOCK_CAPACITY_CONTRACT and parent.get('role_reserve_micro_usd')==caps and parent.get('request_cost_ceiling_micro_usd')==BLOCK_REQUEST_MAX and all(v<=BLOCK_REQUEST_MAX for v in caps.values()),'E_BLOCK_CAPACITY_RECONFIRM_REQUIRED')
     total=sum(r['total_upper'] for r in roles.values())
     require(total<=proof['max_theoretical_total_tokens_per_cycle'],'E_TOKEN_SCOPE_CYCLE_ENVELOPE_EXCEEDED')
     cycle=digest({'authorization':auth.binding_sha256,'workspace':auth.workspace,'context':context_sha256,'strategy':binding['strategy'],'refinement':binding['refinement'],'caps':caps})
-    return {'schema':'IE-E-TOKEN-PLAN/1','technical_sha256':grant['sha256'],'parent_sha256':grant['parent_sha256'],'authorization_sha256':auth.binding_sha256,'source_set_sha256':auth.source_set_sha256,'cycle':cycle,'roles':roles,'cycle_tokens_upper':total,'cycle_cost_reserve_micro_usd':sum(caps.values()),**({'phase_contract':PHASE_CONTRACT} if phase else {})}
+    return {'schema':'IE-E-TOKEN-PLAN/1','technical_sha256':grant['sha256'],'parent_sha256':grant['parent_sha256'],'authorization_sha256':auth.binding_sha256,'source_set_sha256':auth.source_set_sha256,'cycle':cycle,'roles':roles,'cycle_tokens_upper':total,'cycle_cost_reserve_micro_usd':reservation_minimum(root,caps,phased=phase,key=binding.get('artifact_key')),**({'phase_contract':PHASE_CONTRACT} if phase else {})}
 
 
 def phase_request_forecast(request, reservation):
@@ -203,6 +236,9 @@ def phase_request_forecast(request, reservation):
     row={'role':request.role,'input_limit':reservation['input_upper'],
          'output_upper':request.output_cap,'cost_limit_micro_usd':reservation.get('cost_reserve_micro_usd'),
          'model_calls':0,'allowed':False}
+    # Report the same wire-bound calculation even when upper() denies.
+    from .authoring_capacity_profile import route_limit
+    row.update(input_upper=len(canonical(request.payload()))+2048,route_input_limit=route_limit(request.provider))
     try:
         incoming=request.upper();cost=request.cap()
     except (AuthoringDenied,ValueError):
@@ -222,7 +258,13 @@ def evaluation_capacity_forecast(raw,ctx,roles,plan):
     for role,provider in roles:
         if role not in ('EVALUATOR_PRIMARY','EVALUATOR_SECONDARY','REEVAL_PRIMARY','REEVAL_SECONDARY'):continue
         _,request=evaluation_request(raw,ctx,cycle='0'*64,role=role,provider=provider,auth=None)
-        result.append(phase_request_forecast(request,plan['roles'][role]))
+        row=phase_request_forecast(request,plan['roles'][role])
+        from .authoring_capacity_profile import extended
+        from .authoring_role_binding import ARTIFACT_SCOPE
+        scope=ARTIFACT_SCOPE.get()
+        if extended(provider) and scope and scope.get('root'):
+            row['prior_settled_tokens_max']=max(0,phase_token_limit(Path(scope['root']))-row['input_upper']-request.output_cap)
+        result.append(row)
     return result
 
 
@@ -238,12 +280,14 @@ def evaluation_capacity_scenarios(ctx,roles,plan,*,sizes=(16384,21504,32768,4915
 
 
 def check_successor_q2_capacity(ctx,roles,plan):
-    """Preserve the 16 KiB minimum guard; exact dispatch guard still applies."""
-    for row in evaluation_capacity_forecast(representative_raw(16384),ctx,roles,plan):
+    """Extended scope requires a 48 KiB scenario; legacy minimum is 16 KiB."""
+    from .authoring_capacity_profile import extended
+    size=49152 if any(extended(p) for _,p in roles) else 16384
+    for row in evaluation_capacity_forecast(representative_raw(size),ctx,roles,plan):
         if not row['allowed']:
             reason=row['reason']
             # Preserve the public error contract for the original input guard.
-            budget={'scope':'role-input','estimated':row.get('input_upper'),'limit':row['input_limit']} if reason=='E_Q2_CAPACITY_FORECAST' else None
+            budget={'scope':'role-input','estimated':row.get('input_upper'),'limit':row.get('route_input_limit') if reason=='E_CONTEXT_OR_ROUTE_CAP' else row['input_limit']} if reason in ('E_Q2_CAPACITY_FORECAST','E_CONTEXT_OR_ROUTE_CAP') else None
             raise ERoutePreflightDenied({'roles':[{'role':row['role'],'allowed':False,'stage':'context-capacity','reason':reason,'budget':budget}]})
 
 
@@ -262,7 +306,8 @@ def effective_budget(root,binding,auth,request,*,plan=None,access_route_id,provi
     from .authoring_role_binding import resolved_route
     require(input_upper+request.output_cap<=MODELS[request.provider][4],'E_TOKEN_SCOPE_MODEL_CONTEXT_EXCEEDED')
     dynamic=resolved_route(request.provider)
-    if dynamic:require(input_upper<=dynamic['max_input_tokens'] and request.output_cap<=dynamic['max_output_tokens'],'E_TOKEN_SCOPE_PROVIDER_ENVELOPE_EXCEEDED')
+    from .authoring_capacity_profile import route_limit,settled_usage,PROFILE_SHA256
+    if dynamic:require(input_upper<=route_limit(request.provider) and request.output_cap<=dynamic['max_output_tokens'],'E_TOKEN_SCOPE_PROVIDER_ENVELOPE_EXCEEDED')
     from .catalog import ModelCapabilityCatalog
     model=next(m for m in ModelCapabilityCatalog(root).payload['models'] if m['model_id']==model_id and m['provider_id']==provider_id)
     require(model['context_window']['state']=='known' and input_upper+request.output_cap<=model['context_window']['tokens'],'E_TOKEN_SCOPE_MODEL_CONTEXT_EXCEEDED')
@@ -276,6 +321,14 @@ def effective_budget(root,binding,auth,request,*,plan=None,access_route_id,provi
                 require(consumed is None or consumed==(plan['cycle'],auth.binding_sha256),'E_SINGLE_AUTHORITY_CYCLE_CONSUMED')
     require(sum(r['total_upper'] for r in plan['roles'].values())==plan['cycle_tokens_upper']<=grant['proof']['max_theoretical_total_tokens_per_cycle'],'E_TOKEN_SCOPE_CYCLE_ENVELOPE_EXCEEDED')
     usage={}
+    if block_capacity(root,binding.get('artifact_key')):
+        parent=grant['parent'];ceiling=parent.get('request_cost_ceiling_micro_usd')
+        require(parent.get('capacity_contract')==BLOCK_CAPACITY_CONTRACT and ceiling==BLOCK_REQUEST_MAX and parent.get('role_reserve_micro_usd')=={k:v['cost_reserve_micro_usd'] for k,v in plan['roles'].items()},'E_BLOCK_CAPACITY_RECONFIRM_REQUIRED')
+        maximum=float(Decimal(str(parent['max_cycle_cost_usd'])))
+        require(0<maximum<=2 and role['cost_reserve_micro_usd']<=ceiling,'E_BLOCK_CAPACITY_COST')
+        for scope in BUDGET_SCOPES:
+            cost=min(ceiling/1000000,maximum,cap) if scope=='request' else min(base[scope].max_cost_usd,maximum)
+            base[scope]=BudgetScopeLimit(base[scope].max_tokens,cost)
     if phased_binding(binding):
         require(plan.get('phase_contract')==PHASE_CONTRACT,'E_PHASE_PLAN_BINDING')
         prior_tokens=0;prior_cost=0
@@ -289,7 +342,7 @@ def effective_budget(root,binding,auth,request,*,plan=None,access_route_id,provi
             for previous in order[:order.index(request.role)]:
                 event=phases['PHASE_REQUEST_'+previous];row=db.read_attempt(plan['cycle'],previous)
                 require(event and row['status']=='SETTLED','E_PHASE_PARENT_NOT_SETTLED')
-                prior_tokens+=event['input_upper']+event['output_upper'];prior_cost+=row['cost']
+                prior_tokens+=settled_usage(row,event) if grant['proof'].get('technical_capacity_sha256')==PROFILE_SHA256 else event['input_upper']+event['output_upper'];prior_cost+=row['cost']
         current_tokens=input_upper+request.output_cap
         for scope in BUDGET_SCOPES:
             tokens=role['total_upper'] if scope=='request' else prior_tokens+current_tokens

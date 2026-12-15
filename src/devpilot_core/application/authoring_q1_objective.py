@@ -8,7 +8,7 @@ from devpilot_core.policy import SecretGuard, PromptInjectionGuard, ToolInjectio
 from devpilot_core.validators.artifact import extract_headings, normalize_heading
 
 AUTHORITY = re.compile(r'(?i)\b(?:owner ha aprobado|adr (?:ya )?aprobado|estado frozen)\b')
-CITATION = re.compile(r'\[\[([A-Za-z0-9_-]+):L([0-9]+)\]\]')
+CITATION = re.compile(r'\[\[([A-Za-z0-9_-]+):L([0-9]+)(?:-L([0-9]+))?\]\]')
 
 # Reused verbatim from HG-02 G2 Q1 refined source. Classification is
 # evidence for review, not an authorization grant.
@@ -122,16 +122,31 @@ def objective_findings(raw, *, completed, headings=(), sources=None, root=None):
     for heading in headings:
         if normalize_heading(heading) not in actual:issue('STRUCTURAL_HEADING_MISSING','MEDIUM',heading)
     for m in CITATION.finditer(text):
-        sid,line=m.group(1),int(m.group(2))
-        if sources is None:issue('CITATION_CONTEXT_UNAVAILABLE','MEDIUM','Historical source set not supplied')
-        elif sid not in sources or line<1 or line>len(sources[sid].decode().splitlines()):issue('FORGED_CITATION','HIGH',m.group(0))
+        sid,first,last=m.groups()
+        if sources is None:
+            issue('CITATION_CONTEXT_UNAVAILABLE','MEDIUM','Historical source set not supplied');continue
+        # A range is a physical locator, not semantic evidence. The same
+        # authorized source must cover both endpoints, in ascending order.
+        # Bound conversion for malformed/oversized numerals; never crash Q1.
+        value=sources.get(sid)
+        try:
+            start,end=int(first),int(last or first)
+            lines=value.decode('utf-8').splitlines() if value is not None else []
+            valid=1<=start<=end<=len(lines)
+        except (ValueError,UnicodeError,AttributeError,TypeError):
+            valid=False
+        if not valid:issue('FORGED_CITATION','HIGH',m.group(0))
+        elif not any(line.strip() for line in lines[start-1:end]):
+            issue('CITATION_EMPTY_SPAN','MEDIUM',m.group(0))
     for m in re.finditer(r'\[\[([A-Za-z0-9_-]+):B([0-9]+)-([0-9]+)\]\]',text):
-        sid,start,end=m.group(1),int(m.group(2)),int(m.group(3))
+        sid=m.group(1)
         if sources is None:issue('CITATION_CONTEXT_UNAVAILABLE','MEDIUM','Historical source set not supplied');continue
         value=sources.get(sid)
-        if value is None or not 0<=start<end<=len(value):issue('FORGED_CITATION','HIGH',m.group(0));continue
-        try:value[:start].decode();value[:end].decode()
-        except UnicodeError:issue('FORGED_CITATION','HIGH',m.group(0))
+        try:
+            start,end=int(m.group(2)),int(m.group(3))
+            if value is None or not 0<=start<end<=len(value):raise ValueError('Invalid byte span')
+            value[:start].decode('utf-8');value[:end].decode('utf-8')
+        except (ValueError,UnicodeError,AttributeError,TypeError):issue('FORGED_CITATION','HIGH',m.group(0))
     if authority_claim_review(text):
         issue('AUTHORITY_CLAIM_REVIEW','MEDIUM','Unverified authority assertion requires review')
     return findings

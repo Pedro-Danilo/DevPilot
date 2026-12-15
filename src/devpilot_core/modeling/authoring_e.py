@@ -66,9 +66,10 @@ class ERequest:
         # Conservatively count serialized UTF-8 bytes + framing headroom;
         # NOT a verified tokenizer. Deny if above bounded standard tier.
         n=len(canonical(self.payload()))+2048
-        require(n<=MAX_INPUT and n+self.output_cap<=MODELS[self.provider][4],'E_CONTEXT_CAP')
+        from .authoring_capacity_profile import route_limit
+        require(n<=route_limit(self.provider) and n+self.output_cap<=MODELS[self.provider][4],'E_CONTEXT_CAP')
         route=resolved_route(self.provider)
-        if route:require(n<=route['max_input_tokens'] and self.output_cap<=route['max_output_tokens'],'E_CONTEXT_CAP')
+        if route:require(self.output_cap<=route['max_output_tokens'],'E_CONTEXT_CAP')
         return n
     def cap(self):return cost_upper(self.provider,self.upper(),self.output_cap)
 

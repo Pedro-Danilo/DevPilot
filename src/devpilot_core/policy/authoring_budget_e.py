@@ -55,12 +55,16 @@ class DurableAuthoringBudget:
         require(row is not None,'E_CYCLE_UNKNOWN');return row
     def _total(self,c):
         return c.execute("SELECT COALESCE(SUM(CASE WHEN a.status='SETTLED' THEN a.cost WHEN a.status='RELEASED' THEN 0 ELSE a.cap END),0) FROM attempts a JOIN cycles j ON a.cycle=j.id WHERE j.workspace=?",(self.workspace,)).fetchone()[0]
+    def has_binding(self,binding):
+        require(hash_valid(binding),'E_AUTHORITY_BINDING_DRIFT')
+        with self.tx(read_only=True) as c:
+            return c.execute('SELECT 1 FROM cycles WHERE workspace=? AND binding=?',(self.workspace,binding)).fetchone() is not None
     def reserve(self, cycle, binding, caps, *, limited_authority=None, phase_caps=None):
         require(hash_valid(cycle) and hash_valid(binding) and type(caps) is dict and 'AUTHOR' in caps and 'EVALUATOR_PRIMARY' in caps and all(type(v) is int and v>0 for v in caps.values()),'E_RESERVATION_INVALID')
         require(set(caps)<= {'AUTHOR','EVALUATOR_PRIMARY','EVALUATOR_SECONDARY','REFINER','REEVAL_PRIMARY','REEVAL_SECONDARY'},'E_ROLE_INVALID')
         if phase_caps is not None:
-            require(set(caps)=={'AUTHOR','EVALUATOR_PRIMARY'} and set(phase_caps)==set(caps)|{'REFINER','REEVAL_PRIMARY'} and all(type(v) is int and v>0 for v in phase_caps.values()) and all(phase_caps[k]==v for k,v in caps.items()),'E_PHASE_PLAN_INVALID')
-            require(limited_authority and sum(phase_caps.values())<=limited_authority['max_micro_usd'] and len(phase_caps)<=limited_authority['max_dispatches'],'E_PHASE_GRANT_INVALID')
+            require(set(caps)=={'AUTHOR','EVALUATOR_PRIMARY'} and (set(phase_caps)==set(caps)|{'REFINER','REEVAL_PRIMARY'} or set(phase_caps)==set(caps) and limited_authority and limited_authority.get('technical_accounting')=='SETTLED_RECEIPT_USAGE_PLUS_CURRENT_UPPER/1') and all(type(v) is int and v>0 for v in phase_caps.values()) and all(phase_caps[k]==v for k,v in caps.items()),'E_PHASE_PLAN_INVALID')
+            require(limited_authority and (sum(caps.values())<=limited_authority['max_micro_usd'] and max(phase_caps.values())<=limited_authority['max_micro_usd'] if limited_authority.get('conditional_phase_caps') else sum(phase_caps.values())<=limited_authority['max_micro_usd']) and len(phase_caps)<=limited_authority['max_dispatches'],'E_PHASE_GRANT_INVALID')
         with self.tx() as c:
             prior=c.execute('SELECT * FROM cycles WHERE id=?',(cycle,)).fetchone()
             if prior is not None:
@@ -68,7 +72,7 @@ class DurableAuthoringBudget:
                 existing={r['role']:r['cap'] for r in c.execute('SELECT role,cap FROM attempts WHERE cycle=?',(cycle,))}
                 phase=self._phase(c,cycle,'PHASE_PLAN')
                 if phase_caps is None:require(phase is None and existing==caps,'E_CYCLE_CONFLICT')
-                else:require(phase and phase['caps']==phase_caps and phase['binding']==binding and phase['authority']==limited_authority['sha256'] and all(existing.get(k)==v for k,v in caps.items()) and all(k in phase_caps and v<=phase_caps[k] for k,v in existing.items()),'E_PHASE_PLAN_DRIFT')
+                else:require(phase and phase['caps']==phase_caps and phase['binding']==binding and phase['authority']==limited_authority['sha256'] and bool(phase.get('conditional_phase_caps'))==bool(limited_authority.get('conditional_phase_caps')) and phase.get('technical_accounting')==limited_authority.get('technical_accounting') and all(existing.get(k)==v for k,v in caps.items()) and all(k in phase_caps and v<=phase_caps[k] for k,v in existing.items()),'E_PHASE_PLAN_DRIFT')
                 return False
             # Overrun/unknown pauses new cycles; never cancels in-flight calls.
             require(not c.execute("SELECT 1 FROM attempts a JOIN cycles j ON a.cycle=j.id WHERE j.workspace=? AND (a.status IN ('INTENT','UNCERTAIN','BOUNDED') OR (a.status='SETTLED' AND a.cost>a.cap)) LIMIT 1",(self.workspace,)).fetchone(),'E_BUDGET_RECONCILIATION_REQUIRED')
@@ -82,7 +86,7 @@ class DurableAuthoringBudget:
                 c.execute('INSERT OR IGNORE INTO limited_authority_cycles VALUES (?,?,?,?)',(grant['sha256'],self.workspace,cycle,binding))
             c.execute('INSERT INTO cycles VALUES (?,?,?)',(cycle,self.workspace,binding))
             c.executemany("INSERT INTO attempts(cycle,role,cap,status) VALUES (?,?,?,'RESERVED')",[(cycle,r,v) for r,v in caps.items()])
-            if phase_caps is not None:self._phase_write(c,cycle,{'kind':'PHASE_PLAN','binding':binding,'authority':limited_authority['sha256'],'caps':phase_caps,'max_micro_usd':limited_authority['max_micro_usd'],'max_dispatches':limited_authority['max_dispatches']})
+            if phase_caps is not None:self._phase_write(c,cycle,{'kind':'PHASE_PLAN','binding':binding,'authority':limited_authority['sha256'],'caps':phase_caps,'max_micro_usd':limited_authority['max_micro_usd'],'max_dispatches':limited_authority['max_dispatches'],**({'conditional_phase_caps':True} if limited_authority.get('conditional_phase_caps') else {}),**({'technical_accounting':limited_authority['technical_accounting']} if limited_authority.get('technical_accounting') else {})})
             return True
 
     def _phase(self,c,cycle,kind):
@@ -128,7 +132,9 @@ class DurableAuthoringBudget:
             require(not c.execute("SELECT 1 FROM attempts a JOIN cycles j ON a.cycle=j.id WHERE j.workspace=? AND (a.status IN ('INTENT','UNCERTAIN','BOUNDED') OR (a.status='SETTLED' AND a.cost>a.cap))",(self.workspace,)).fetchone(),'E_BUDGET_RECONCILIATION_REQUIRED')
             previous=[self._phase(c,cycle,'PHASE_REQUEST_'+k) for k in order[:order.index(role)]]
             require(all(previous),'E_PHASE_PRIOR_REQUEST_MISSING')
-            require(sum(x['input_upper']+x['output_upper'] for x in previous)+input_upper+output_upper<=token_limit,'E_PHASE_AGGREGATE_TOKEN_CAP')
+            from devpilot_core.modeling.authoring_capacity_profile import settled_usage,ACCOUNTING
+            prior=sum(settled_usage(rows[k],event) if plan.get('technical_accounting')==ACCOUNTING else event['input_upper']+event['output_upper'] for k,event in zip(order[:order.index(role)],previous))
+            require(prior+input_upper+output_upper<=token_limit,'E_PHASE_AGGREGATE_TOKEN_CAP')
             event={'kind':'PHASE_REQUEST_'+role,'binding':binding,'request_sha256':request,'input_upper':input_upper,'output_upper':output_upper,'cost_upper_micro_usd':cost}
             self._phase_write(c,cycle,event)
             row=rows.get(role)

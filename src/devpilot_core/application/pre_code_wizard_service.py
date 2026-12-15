@@ -5,6 +5,7 @@ import json
 import os
 import re
 import subprocess
+import stat
 import threading
 from copy import deepcopy
 from functools import wraps
@@ -189,6 +190,14 @@ class PreCodeWizardApplicationService:
         state = self._load_state(workspace_id)
         projection = self._projection(state, workspace_id, workspace_root, effective_roles, workspace_scopes)
         if workspace_id in set(workspace_scopes):
+            if self.catalog.get('block_capability'):
+                from .pre_code_blocks import plan
+                from devpilot_core.guided_sdlc.repository import WorkspaceEngineeringStateRepository
+                try:
+                    es=WorkspaceEngineeringStateRepository(self.root,registry_path='outputs/runtime/active_workspace_registry.json').load(workspace_id)
+                    projection['authoring_block_plan']=plan(self.root,self.catalog,state,workspace_id,workspace_root,es.artifacts)
+                except (ValueError,OSError,KeyError,TypeError):
+                    projection['authoring_block_plan']={'block':'I03','scope':'E_LIMITED_PILOT','families':[],'note':'BLOCK: no se pudo verificar la autoridad de fuentes.','budget_authorized':False}
             projection['r03_04_authoring'] = self._technology_public(state)
             from .architecture_workbench_projection import project_documents
             arch = self._stage_state(state, 'architecture')
@@ -352,6 +361,8 @@ class PreCodeWizardApplicationService:
                 except ValueError as exc:
                     return self._block(command,str(exc),'No se pudo conservar revisión Markdown inmutable.')
             elif row.get('status') in {'MISSING','DRAFT','FINDINGS'} and not content.strip():
+                destination=self.destination_preflight(workspace_id=workspace_id,workspace_root=workspace_root,stage_id=stage_id)
+                if not destination.ok:return destination
                 if stage_id=='architecture':
                     if row.get('status')!='MISSING':
                         if (not regenerate or row.get('status')!='DRAFT' or row.get('mode')!='LOCAL_MODEL'
@@ -441,7 +452,7 @@ class PreCodeWizardApplicationService:
                 return self._block(command,'R0207_GENERATION_RETRY_DENY','Use the existing local model DRAFT for review/edit; do not silently regenerate.')
         elif not content.strip():
             return self._block(command,'GSDLC05E_EMPTY_DRAFT_BLOCK','Draft content is required for MANUAL/IMPORT.')
-        structure=self._reconcile_governed_parents(workspace_id=workspace_id,workspace_root=workspace_root)
+        structure=self._reconcile_governed_parents(workspace_id=workspace_id,workspace_root=workspace_root,state=state)
         if not structure.ok:return structure
         target=(workspace_root/str(stage['relative_path'])).resolve()
         try: target.relative_to(workspace_root.resolve())
@@ -514,7 +525,7 @@ class PreCodeWizardApplicationService:
         row.update({'status':'DRAFT','mode':normalized_mode,'content':content,'content_sha256':_sha_bytes(content.encode()),'base_sha256':base_sha,'artifact':draft.data['artifact'],'derivation':derivation,'review_id':None,'plan_id':None,'plan_hash':None,'diff':None,'execution_id':None,'approval_id':None,'approved_sha256':None,'findings':[],'validation':{},'updated_at':_now()})
         if self.catalog['schema_id']=='devpilot.gsdlc05e.pre_code_wizard_catalog.v2':
             row['upstream_pins']=upstream_pins
-            if stage.get('tranche')=='I02':row['authoring_binding']=self.catalogs.binding(stage,workspace_id)
+            if stage.get('tranche')=='I02' or stage.get('dependency_contract_sha256'):row['authoring_binding']=self.catalogs.binding(stage,workspace_id)
         state['status']='IN_PROGRESS'; state['updated_at']=_now(); self._write_state(workspace_id,state)
         if plan_invalidated:
             self._append_trace(workspace_id,{'event':'DRAFT_REOPENED_AND_PLAN_INVALIDATED','stage_id':stage_id,'actor':actor,'at':_now()})
@@ -1383,7 +1394,7 @@ class PreCodeWizardApplicationService:
     def _bind_catalog(self, workspace_id, state):
         from devpilot_core.validation.authoring_identity import require
         require(state.get('workspace_id') == workspace_id, 'PRE_CODE_WORKSPACE_MISMATCH')
-        catalog = self.catalogs.effective(self.catalogs.for_state(state))
+        catalog = self.catalogs.effective(self.catalogs.for_state(state),workspace_id)
         require(state.get('profile_id')==catalog['profile_id'],'PRE_CODE_PROFILE_STATE_MISMATCH')
         require(set(state.get('stages', {})) == {s['stage_id'] for s in catalog['stages']},
                 'PRE_CODE_CATALOG_STATE_MISMATCH')
@@ -1402,7 +1413,7 @@ class PreCodeWizardApplicationService:
                 self._bind_catalog(workspace_id, strict_json(path.read_bytes()))
             else:
                 selection=self._bootstrap_catalog_selection(workspace_id,context.active_workspace_root)
-                self._catalog_scope.set({'workspace_id':workspace_id,'catalog':self.catalogs.effective(self.catalogs.load(selection))})
+                self._catalog_scope.set({'workspace_id':workspace_id,'catalog':self.catalogs.effective(self.catalogs.load(selection),workspace_id)})
         except (ValueError, OSError, KeyError, TypeError):
             return self._block('guided pre-code', 'PRE_CODE_CATALOG_STATE_BLOCK',
                                'La selección persistida o el estado del catálogo no es válido; no se migra ni reinicia.')
@@ -1412,7 +1423,7 @@ class PreCodeWizardApplicationService:
         return self.catalogs.bootstrap_selection(workspace_id,workspace_root)
 
     def _initial_state(self,workspace_id:str,*,catalog_selection=None)->dict[str,Any]:
-        catalog = self.catalogs.effective(self.catalogs.load(catalog_selection))
+        catalog = self.catalogs.effective(self.catalogs.load(catalog_selection),workspace_id)
         self._catalog_scope.set({'workspace_id':workspace_id,'catalog':catalog})
         state = {'schema_id':'devpilot.gsdlc05e.pre_code_state.v1','workspace_id':workspace_id,'profile_id':self.catalog['profile_id'],'status':'NOT_STARTED','semantic_model':None,'stages':{x['stage_id']:{'stage_id':x['stage_id'],'status':'MISSING','mode':None,'content_sha256':None,'base_sha256':None,'artifact':None,'derivation':None,'review_id':None,'plan_id':None,'plan_hash':None,'diff':None,'execution_id':None,'approval_id':None,'approved_sha256':None,'findings':[],'validation':{},'updated_at':None} for x in self._stages},'created_at':_now(),'updated_at':_now(),'completed_at':None}
         if catalog_selection is not None:state['catalog_selection']=deepcopy(catalog_selection)
@@ -1489,6 +1500,9 @@ class PreCodeWizardApplicationService:
             try:
                 pins=self._catalog_upstream_snapshot(state,stage,workspace_root)
                 if pins!=row.get('upstream_pins',{}):raise ValueError('PRE_CODE_UPSTREAM_STALE')
+                if stage.get('dependency_contract_sha256'):
+                    from .pre_code_blocks import verify_transfer_sources
+                    verify_transfer_sources(self.root,state['workspace_id'],workspace_root,stage,row.get('derivation') or {})
                 local_binding=(row.get('derivation') or {}).get('profile_local_binding')
                 if local_binding:
                     from devpilot_core.validation.authoring_identity import _physical_d_path
@@ -1526,7 +1540,7 @@ class PreCodeWizardApplicationService:
         from devpilot_core.guided_sdlc.repository import WorkspaceEngineeringStateRepository
         from devpilot_core.validation.authoring_identity import require, _physical_d_path
         stage=self._stage_descriptor(state,stage_id)
-        if stage.get('tranche')!='I02':return
+        if stage.get('tranche')!='I02' and not stage.get('dependency_contract_sha256'):return
         row=self._stage_state(state,stage_id);path=workspace_root/stage['relative_path']
         _physical_d_path(path)
         require(row.get('status')=='FROZEN' and not row.get('upstream_revalidation_required')
@@ -1963,12 +1977,42 @@ class PreCodeWizardApplicationService:
             pass
         return '1970-01-01'
 
-    def _reconcile_governed_parents(self, *, workspace_id: str, workspace_root: Path) -> CommandResult:
+    def _governed_document_parents(self, state):
+        """Derive namespaces from the pinned effective catalogue, not family names.
+
+        Retain legacy bootstrap directories. Include ancestors explicitly so a
+        failed reconciliation can remove only directories created by this call.
+        No planned stage gains authoring authority through directory creation.
+        """
+        from .pre_code_catalog import safe_document_path
+        required=set(REQUIRED_DOCUMENT_PARENTS)
+        for stage in self._stages:
+            if not stage.get('operative',True) or not stage.get('allowed_modes'):
+                continue
+            descriptor=self._stage_descriptor(state,stage['stage_id'])
+            parent=Path(safe_document_path(descriptor['relative_path'])).parent
+            required.add(parent)
+        return sorted({p for rel in required for p in (rel,*rel.parents) if p!=Path('.')},
+                      key=lambda p:(len(p.parts),p.as_posix()))
+
+    @staticmethod
+    def _structure_unsafe(path):
+        try: info=path.lstat()
+        except FileNotFoundError: return False
+        return path.is_symlink() or bool(getattr(info,'st_file_attributes',0)&getattr(stat,'FILE_ATTRIBUTE_REPARSE_POINT',1024))
+
+    def _plan_governed_parents(self, *, workspace_id: str, workspace_root: Path, state=None):
         command='guided pre-code reconcile structure'
         root=workspace_root.resolve()
         guard=PathGuard(root)
         planned:list[tuple[Path,Path]]=[]
-        for rel in REQUIRED_DOCUMENT_PARENTS:
+        try:
+            state=state if state is not None else self._load_state(workspace_id)
+            self._bind_catalog(workspace_id,state)
+            required=self._governed_document_parents(state)
+        except (ValueError,OSError,KeyError,TypeError):
+            return self._block(command,'PRE_CODE_STRUCTURE_DESCRIPTOR_BLOCK','El catálogo efectivo no permite resolver los directorios gobernados.')
+        for rel in required:
             candidate=root/rel
             decision=guard.evaluate(rel,action='create')
             if not decision.ok:
@@ -1976,11 +2020,42 @@ class PreCodeWizardApplicationService:
             cursor=root
             for part in rel.parts:
                 cursor=cursor/part
-                if cursor.exists() and cursor.is_symlink():
+                if self._structure_unsafe(cursor):
                     return self._block(command,'GSDLC13C01_STRUCTURE_SYMLINK_BLOCK','Governed document namespace contains a symlink boundary.',metadata={'relative_path':rel.as_posix(),'symlink':str(cursor)})
             if candidate.exists() and not candidate.is_dir():
                 return self._block(command,'GSDLC13C01_STRUCTURE_COLLISION_BLOCK','Governed document namespace collides with a non-directory path.',metadata={'relative_path':rel.as_posix()})
             planned.append((rel,candidate))
+        return planned
+
+    def destination_preflight(self, *, workspace_id: str, workspace_root: Path, stage_id: str) -> CommandResult:
+        """Read-only structural guard before external authoring and before DRAFT.
+
+        Missing safe parents are recoverable; collisions and reparse points are not.
+        This does not grant write/authoring authority or predict approval.
+        """
+        command='guided pre-code destination preflight'
+        state=self._load_state(workspace_id)
+        planned=self._plan_governed_parents(workspace_id=workspace_id,workspace_root=workspace_root,state=state)
+        if isinstance(planned,CommandResult):return planned
+        from .pre_code_catalog import safe_document_path
+        try:
+            rel=Path(safe_document_path(self._stage_descriptor(state,stage_id)['relative_path']))
+            root=workspace_root.resolve(); target=root/rel
+            decision=PathGuard(root).evaluate(rel,action='create')
+            if not decision.ok or self._structure_unsafe(target) or (target.exists() and not target.is_file()):
+                return self._block(command,'PRE_CODE_DESTINATION_COLLISION_BLOCK','The governed document destination is not a safe regular file path.')
+        except (ValueError,OSError,KeyError,TypeError):
+            return self._block(command,'PRE_CODE_STRUCTURE_DESCRIPTOR_BLOCK','The effective document destination cannot be resolved.')
+        if self._git_status(root) is None:
+            return self._block(command,'GSDLC13C01_STRUCTURE_GIT_STATUS_BLOCK','Git status cannot be verified before authoring.')
+        return self._pass(command,'PRE_CODE_DESTINATION_PREFLIGHT_PASS','Safe destination; missing governed directories will be reconciled at DRAFT.',{'missing_parents':[rel.as_posix() for rel,path in planned if not path.exists()]})
+
+    def _reconcile_governed_parents(self, *, workspace_id: str, workspace_root: Path, state=None) -> CommandResult:
+        command='guided pre-code reconcile structure'
+        root=workspace_root.resolve()
+        planned=self._plan_governed_parents(workspace_id=workspace_id,workspace_root=workspace_root,state=state)
+        if isinstance(planned,CommandResult):return planned
+        required=[rel for rel,_ in planned]
         before=self._git_status(root)
         if before is None:
             return self._block(command,'GSDLC13C01_STRUCTURE_GIT_STATUS_BLOCK','Git status could not be verified before structural reconciliation.')
@@ -1988,7 +2063,7 @@ class PreCodeWizardApplicationService:
         try:
             for rel,candidate in planned:
                 if not candidate.exists():
-                    candidate.mkdir(parents=True,exist_ok=False)
+                    candidate.mkdir(exist_ok=False)
                     created.append(candidate)
             after=self._git_status(root)
             if after is None or after!=before:
@@ -2003,7 +2078,7 @@ class PreCodeWizardApplicationService:
             return self._block(command,'GSDLC13C01_STRUCTURE_RECONCILIATION_BLOCK','Governed document namespace reconciliation failed closed.',metadata={'error':str(exc)})
         receipt={
             'schema_id':'devpilot.gsdlc13c01.structure_reconciliation.v1','workspace_id':workspace_id,
-            'required_directories':[x.as_posix() for x in REQUIRED_DOCUMENT_PARENTS],
+            'required_directories':[x.as_posix() for x in required],
             'directories_created':[x.relative_to(root).as_posix() for x in created],
             'operator_project_writes':0,'project_content_files_written':0,
             'git_before_clean':before==b'','git_after_clean':after==b'','git_status_unchanged':True,

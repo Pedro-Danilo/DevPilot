@@ -140,8 +140,10 @@ def preflight_routes(root,a,ctx,auth,*,include_report=False):
         limited=enforce_limited_scope(root,a,ctx,auth,effective)
     roles=dict(auth.role_providers)
     author,caps=engine.plan(ctx,root=Path(a['root']),strategy=a['strategy'],refinement=a['refinement'],author_provider=roles['AUTHOR'],evaluator_provider=roles['EVALUATOR_PRIMARY'],mode=a.get('mode',engine.SINGLE),secondary_provider=roles.get('EVALUATOR_SECONDARY'),refiner_provider=roles.get('REFINER'),phased=bool(a.get('phase_reservation_contract')))
-    require(sum(caps.values())<=a['cap_micro_usd'],'E_INSUFFICIENT_CYCLE_BUDGET')
-    if limited:require(sum(caps.values())<=limited['max_micro_usd'],'E_SINGLE_COST_CAP_EXCEEDED')
+    from devpilot_core.modeling.authoring_token_scope import reservation_minimum
+    minimum=reservation_minimum(root,caps,phased=bool(a.get('phase_reservation_contract')),key=a.get('artifact_key'))
+    require(minimum<=a['cap_micro_usd'],'E_INSUFFICIENT_CYCLE_BUDGET')
+    if limited:require(minimum<=limited['max_micro_usd'] and max(caps.values())<=limited['max_micro_usd'],'E_SINGLE_COST_CAP_EXCEEDED')
     from devpilot_core.modeling.authoring_token_scope import token_plan,ERoutePreflightDenied
     try:budget_plan=token_plan(root,a,auth,author,caps,context_sha256=sha(ctx.common)) if limited else None
     except (ValueError,OSError,KeyError) as exc:
@@ -149,7 +151,7 @@ def preflight_routes(root,a,ctx,auth,*,include_report=False):
         raise ERoutePreflightDenied(report) from None
     phased=bool(a.get('phase_reservation_contract'))
     if phased:require(budget_plan and limited,'E_PHASE_GRANT_INVALID')
-    if budget_plan and (phased or a.get('artifact_key',{}).get('semantic_type') in ('product-vision','mvp-scope')):
+    if budget_plan and (phased or a.get('artifact_descriptor',{}).get('dependency_contract_sha256') or a.get('artifact_key',{}).get('semantic_type') in ('product-vision','mvp-scope')):
         from devpilot_core.modeling.authoring_token_scope import check_successor_q2_capacity
         check_successor_q2_capacity(ctx,tuple((role,name) for role,name in auth.role_providers if not phased or role=='EVALUATOR_PRIMARY'),budget_plan)
     provider=ExternalProviderEnablementService(root);rows=[]
@@ -164,7 +166,7 @@ def preflight_routes(root,a,ctx,auth,*,include_report=False):
             rows.append({'role':role,'allowed':True,'stage':'complete','reason':'all-route-guards-pass','access_route_id':route['access_route_id'],'input_upper':incoming,'output_upper':probe.output_cap,'cost_reserve_micro_usd':caps[role]})
         except ERoutePreflightDenied as exc:rows.extend(exc.report['roles'])
         except (ValueError,OSError,KeyError) as exc:rows.append({'role':role,'allowed':False,'stage':'preflight','reason':str(exc) if str(exc).startswith('E_') else 'E_PREFLIGHT_INVALID'})
-    report={'schema':'IE-E-ROUTE-PREFLIGHT/1','roles':rows,'all_stages_compatible':all(r['allowed'] for r in rows),'cycle_cost_reserve_micro_usd':sum(caps.values()),'token_plan':budget_plan,'network_calls':0}
+    report={'schema':'IE-E-ROUTE-PREFLIGHT/1','roles':rows,'all_stages_compatible':all(r['allowed'] for r in rows),'cycle_cost_reserve_micro_usd':minimum,'cycle_authorized_max_micro_usd':limited['max_micro_usd'] if limited else a['cap_micro_usd'],'token_plan':budget_plan,'network_calls':0}
     if not report['all_stages_compatible']:raise ERoutePreflightDenied(report)
     return (caps,budget_plan,report) if include_report else caps
 

@@ -203,10 +203,12 @@ def guided_pre_code_status(request: Request, service: ApplicationService = Depen
     payload,status=dispatch_application_request(service, operation="guided_sdlc.pre_code.status", payload={"effective_roles":identity["roles"],"workspace_scopes":identity["scopes"]})
     if status==200 and payload.get("ok") and payload['data']['pre_code'].get('catalog_kind')=='SUCCESSOR':
         projection=payload['data']['pre_code']
-        if projection.get('current_stage_order',100)<=5:
+        current=next((s for s in projection['stages'] if s['stage_id']==projection.get('current_stage_id')), {})
+        if 'IE_D' in current.get('allowed_modes',[]):
             try:
                 with e_workspace.operation_scope(service,identity['principal'],identity['session']):
-                    projection['authoring_e']=e_workspace.project(service,identity['principal'],identity['session'])
+                    if 'IE_E' in current.get('allowed_modes',[]):
+                        projection['authoring_e']=e_workspace.project(service,identity['principal'],identity['session'])
                     projection['authoring_d']=e_workspace.project_d(service,identity['principal'],identity['session'])
             except Exception as exc:
                 projection['authoring_e']={'status':'E_PREFLIGHT_BLOCK','allowed_actions':[],'network_enabled':False,'next_action':e_runtime.safe_error(exc),'model_calls':0}
@@ -304,6 +306,8 @@ def guided_pre_code_draft(request: Request, stage_id: str, body: PreCodeDraftBod
             try:
                 if e_runtime.enabled() or authoring_d_enabled():raise ValueError('ARTIFACT_STAGING_CONFLICT')
                 if body.content or body.model or body.semantic_model is not None or body.regenerate or body.draft_action!='save' or body.d_plan_hash or body.d_approval_id or body.d_execution_id or body.d_expected_sha256:raise ValueError('ARTIFACT_ACTION_PAYLOAD_DENIED')
+                stage=next((s for s in service.pre_code_wizard.catalog['stages'] if s['stage_id']==stage_id),None)
+                if not stage or body.mode not in stage['allowed_modes']:raise ValueError('ARTIFACT_MODE_NOT_ENABLED')
                 readonly=body.mode=='IE_E' and body.e_action in ('jobs','export_result','source_history')
                 with e_workspace.operation_scope(service,principal,identity['session'],stage_id,require_current=not readonly):
                     if body.mode=='IE_D':

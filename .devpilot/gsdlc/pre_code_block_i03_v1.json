@@ -1,0 +1,370 @@
+{
+  "schema": "IE-PRECODE-BLOCK/1",
+  "version": "1.0.0",
+  "block": "I03",
+  "catalog_lf_sha256": "a61e9fffb0e0b1a9e69a919af52b3583eba64c4f2bd7117c1f5b6f3ef09e5a56",
+  "dependency_lf_sha256": "bd534b03c5f19b0cfa2b7763205ad79f9d9e92782e02d7540b6937487bc99055",
+  "profiles_lf_sha256": "6c33e8e985471bdfcba357505767753997db47b727397ffd9758f29b182a08f4",
+  "decision_id": "DEC-IE-I43-BLOCK-20261215",
+  "stages": [
+    {
+      "stage_id": "requirements",
+      "depends_on": [
+        "product-vision",
+        "scope",
+        "stakeholders"
+      ],
+      "dependency": {
+        "profile_id": "ie-block-requirements-inputs",
+        "artifact_type": "requirements-specification",
+        "profile_version": "1.0.0",
+        "required_upstream": [
+          {
+            "artifact_type": "product-vision",
+            "min_authority_rank": 100,
+            "required_lifecycle": "FROZEN",
+            "max_age_days": null,
+            "namespace": "project",
+            "allow_unknown_freshness": true
+          },
+          {
+            "artifact_type": "mvp-scope",
+            "min_authority_rank": 100,
+            "required_lifecycle": "FROZEN",
+            "max_age_days": null,
+            "namespace": "project",
+            "allow_unknown_freshness": true
+          },
+          {
+            "artifact_type": "stakeholders",
+            "min_authority_rank": 100,
+            "required_lifecycle": "FROZEN",
+            "max_age_days": null,
+            "namespace": "project",
+            "allow_unknown_freshness": true
+          },
+          {
+            "artifact_type": "owner-decision-register",
+            "min_authority_rank": 80,
+            "required_lifecycle": "FROZEN",
+            "max_age_days": null,
+            "namespace": "project",
+            "allow_unknown_freshness": true
+          },
+          {
+            "artifact_type": "owner-constraints",
+            "min_authority_rank": 80,
+            "required_lifecycle": "FROZEN",
+            "max_age_days": null,
+            "namespace": "project",
+            "allow_unknown_freshness": true
+          }
+        ],
+        "optional_supporting": [],
+        "decision_register_types": [
+          "owner-decision"
+        ],
+        "policy_refs": [
+          "DEC-IE-I43-BLOCK-20261215",
+          "ADR-IE-I43-BLOCK"
+        ],
+        "allowed_namespaces": [
+          "project"
+        ],
+        "excluded_sources": [
+          "outputs/*",
+          "*draft*"
+        ],
+        "max_context_tokens": 65536,
+        "grounding_step_id": null,
+        "grounding_required": false
+      }
+    },
+    {
+      "stage_id": "domain-rules",
+      "depends_on": [
+        "requirements",
+        "scope"
+      ],
+      "dependency": {
+        "profile_id": "ie-block-domain-rules-inputs",
+        "artifact_type": "domain-rules",
+        "profile_version": "1.0.0",
+        "required_upstream": [
+          {
+            "artifact_type": "requirements-specification",
+            "min_authority_rank": 100,
+            "required_lifecycle": "FROZEN",
+            "max_age_days": null,
+            "namespace": "project",
+            "allow_unknown_freshness": true
+          },
+          {
+            "artifact_type": "mvp-scope",
+            "min_authority_rank": 100,
+            "required_lifecycle": "FROZEN",
+            "max_age_days": null,
+            "namespace": "project",
+            "allow_unknown_freshness": true
+          },
+          {
+            "artifact_type": "owner-decision-register",
+            "min_authority_rank": 80,
+            "required_lifecycle": "FROZEN",
+            "max_age_days": null,
+            "namespace": "project",
+            "allow_unknown_freshness": true
+          },
+          {
+            "artifact_type": "owner-constraints",
+            "min_authority_rank": 80,
+            "required_lifecycle": "FROZEN",
+            "max_age_days": null,
+            "namespace": "project",
+            "allow_unknown_freshness": true
+          }
+        ],
+        "optional_supporting": [],
+        "decision_register_types": [
+          "owner-decision"
+        ],
+        "policy_refs": [
+          "DEC-IE-I43-BLOCK-20261215",
+          "ADR-IE-I43-BLOCK"
+        ],
+        "allowed_namespaces": [
+          "project"
+        ],
+        "excluded_sources": [
+          "outputs/*",
+          "*draft*"
+        ],
+        "max_context_tokens": 65536,
+        "grounding_step_id": null,
+        "grounding_required": false
+      }
+    },
+    {
+      "stage_id": "risk-register",
+      "depends_on": [
+        "requirements",
+        "domain-rules",
+        "scope"
+      ],
+      "dependency": {
+        "profile_id": "ie-block-risk-register-inputs",
+        "artifact_type": "risk-register",
+        "profile_version": "1.0.0",
+        "required_upstream": [
+          {
+            "artifact_type": "requirements-specification",
+            "min_authority_rank": 100,
+            "required_lifecycle": "FROZEN",
+            "max_age_days": null,
+            "namespace": "project",
+            "allow_unknown_freshness": true
+          },
+          {
+            "artifact_type": "domain-rules",
+            "min_authority_rank": 100,
+            "required_lifecycle": "FROZEN",
+            "max_age_days": null,
+            "namespace": "project",
+            "allow_unknown_freshness": true
+          },
+          {
+            "artifact_type": "mvp-scope",
+            "min_authority_rank": 100,
+            "required_lifecycle": "FROZEN",
+            "max_age_days": null,
+            "namespace": "project",
+            "allow_unknown_freshness": true
+          },
+          {
+            "artifact_type": "owner-decision-register",
+            "min_authority_rank": 80,
+            "required_lifecycle": "FROZEN",
+            "max_age_days": null,
+            "namespace": "project",
+            "allow_unknown_freshness": true
+          },
+          {
+            "artifact_type": "owner-constraints",
+            "min_authority_rank": 80,
+            "required_lifecycle": "FROZEN",
+            "max_age_days": null,
+            "namespace": "project",
+            "allow_unknown_freshness": true
+          }
+        ],
+        "optional_supporting": [],
+        "decision_register_types": [
+          "owner-decision"
+        ],
+        "policy_refs": [
+          "DEC-IE-I43-BLOCK-20261215",
+          "ADR-IE-I43-BLOCK"
+        ],
+        "allowed_namespaces": [
+          "project"
+        ],
+        "excluded_sources": [
+          "outputs/*",
+          "*draft*"
+        ],
+        "max_context_tokens": 65536,
+        "grounding_step_id": null,
+        "grounding_required": false
+      }
+    },
+    {
+      "stage_id": "acceptance-scenarios",
+      "depends_on": [
+        "requirements",
+        "domain-rules",
+        "risk-register",
+        "scope"
+      ],
+      "dependency": {
+        "profile_id": "ie-block-acceptance-scenarios-inputs",
+        "artifact_type": "acceptance-scenarios",
+        "profile_version": "1.0.0",
+        "required_upstream": [
+          {
+            "artifact_type": "requirements-specification",
+            "min_authority_rank": 100,
+            "required_lifecycle": "FROZEN",
+            "max_age_days": null,
+            "namespace": "project",
+            "allow_unknown_freshness": true
+          },
+          {
+            "artifact_type": "domain-rules",
+            "min_authority_rank": 100,
+            "required_lifecycle": "FROZEN",
+            "max_age_days": null,
+            "namespace": "project",
+            "allow_unknown_freshness": true
+          },
+          {
+            "artifact_type": "risk-register",
+            "min_authority_rank": 100,
+            "required_lifecycle": "FROZEN",
+            "max_age_days": null,
+            "namespace": "project",
+            "allow_unknown_freshness": true
+          },
+          {
+            "artifact_type": "mvp-scope",
+            "min_authority_rank": 100,
+            "required_lifecycle": "FROZEN",
+            "max_age_days": null,
+            "namespace": "project",
+            "allow_unknown_freshness": true
+          },
+          {
+            "artifact_type": "owner-decision-register",
+            "min_authority_rank": 80,
+            "required_lifecycle": "FROZEN",
+            "max_age_days": null,
+            "namespace": "project",
+            "allow_unknown_freshness": true
+          },
+          {
+            "artifact_type": "owner-constraints",
+            "min_authority_rank": 80,
+            "required_lifecycle": "FROZEN",
+            "max_age_days": null,
+            "namespace": "project",
+            "allow_unknown_freshness": true
+          }
+        ],
+        "optional_supporting": [],
+        "decision_register_types": [
+          "owner-decision"
+        ],
+        "policy_refs": [
+          "DEC-IE-I43-BLOCK-20261215",
+          "ADR-IE-I43-BLOCK"
+        ],
+        "allowed_namespaces": [
+          "project"
+        ],
+        "excluded_sources": [
+          "outputs/*",
+          "*draft*"
+        ],
+        "max_context_tokens": 65536,
+        "grounding_step_id": null,
+        "grounding_required": false
+      }
+    }
+  ],
+  "scope": "E_LIMITED_PILOT",
+  "future_candidate_bytes": [
+    16384,
+    32768,
+    49152
+  ],
+  "workspace_ids": [
+    "i42-validacion"
+  ],
+  "role_authorities": [
+    {
+      "access_route": "ie-authoring-openai",
+      "authority_ref": "docs/validation/IE_I43_OPENAI.json",
+      "authority_sha256": "6e9f7ec61c55833c93677c1a36136e89d289e3bf19d76225fe7c5b1d7906c5d1",
+      "context_tokens": 1050000,
+      "endpoint": "https://api.openai.com/v1/responses",
+      "max_input_tokens": 128000,
+      "max_output_tokens": 24576,
+      "model_id": "gpt-6.1-sol",
+      "model_version": "gpt-6.1-sol",
+      "price": {
+        "cache_read_per_1k_usd": 0.0001,
+        "cache_write_per_1k_usd": 0.005,
+        "currency": "USD",
+        "input_per_1k_usd": 0.002,
+        "output_per_1k_usd": 0.01,
+        "state": "known"
+      },
+      "price_ref": "STANDARD_2026-12-12:COR05_STANDARD_CACHE_V1:native-exact-rebind",
+      "provider_id": "openai",
+      "roles": [
+        "AUTHOR",
+        "REFINER"
+      ],
+      "secret_ref": "OPENAI_API_KEY",
+      "transport": "openai-responses"
+    },
+    {
+      "access_route": "ie-authoring-anthropic",
+      "authority_ref": "docs/validation/IE_I43_ANTHROPIC.json",
+      "authority_sha256": "d903e4dabab72d352373455bb2d35c01d505a4fd741e46a64cfc2954ecf28135",
+      "context_tokens": 1000000,
+      "endpoint": "https://api.anthropic.com/v1/messages",
+      "max_input_tokens": 128000,
+      "max_output_tokens": 16384,
+      "model_id": "claude-sonnet-5-5",
+      "model_version": "claude-sonnet-5-5",
+      "price": {
+        "cache_read_per_1k_usd": 0.0001,
+        "cache_write_per_1k_usd": 0.004,
+        "currency": "USD",
+        "input_per_1k_usd": 0.002,
+        "output_per_1k_usd": 0.01,
+        "state": "known"
+      },
+      "price_ref": "STANDARD_2026-12-12:COR05_STANDARD_CACHE_V1:native-exact-rebind",
+      "provider_id": "anthropic",
+      "roles": [
+        "EVALUATOR_PRIMARY",
+        "REEVAL_PRIMARY"
+      ],
+      "secret_ref": "ANTHROPIC_API_KEY",
+      "transport": "anthropic-messages"
+    }
+  ],
+  "role_basis_ref": "docs/validation/IE_I43_ROLE_BASIS.json",
+  "role_basis_sha256": "abfaa6aa93e4cca83e3818404666bafeb6c83e074cd33380fa73d008847dd22e"
+}
