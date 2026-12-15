@@ -1,0 +1,224 @@
+{
+  "schema": "DEVPL-I42-EVID-RECONCILIATION/1",
+  "date": "2026-12-12",
+  "status": "EVIDENCE_RECONCILED_NOT_RUNTIME_AUTHORITY",
+  "capture_sha256": "74e3c92de35777868374517114d3f3e5d87cde70d372d2be416ada5763bd0c79",
+  "head": "4be75706282f57c86fd7147f40903cfe5b6a3638",
+  "manifest_verified": true,
+  "archives": {
+    "lab/3ef91fe954ac_PB08_I01_DISCOVERY_LAB_FROZEN_v1_0_0.zip": "3ef91fe954acc1076c4e413cc9c38d316d3a965c5740cb2ce8c495f3cb8ba505",
+    "lab/4c669b1749ea_PB10_I06_CLOSE_EVIDENCE_v1_0_0.zip": "4c669b1749ea46fd6ca82ea14bf886a100b71a87d62804ffcf35beb83ae74ef0",
+    "lab/84d5f4e122c3_PB05_I03_BUSINESS_CASE_LAB_FROZEN_v1_0_0.zip": "84d5f4e122c3a44ed2f461b48d71971551b911698850a5198987aa614984fa2f",
+    "lab/a567834ea2b2_PB05_I02_DISCOVERY_LAB_FROZEN_v1_0_0.zip": "a567834ea2b2a506d70f8593798fe3b73c41c830c728298e76c316c66612626f",
+    "lab/a7ce6156b9e4_PB07_I04_B_M1A_REVIEW_EVIDENCE.zip": "a7ce6156b9e45f87d1b137a007b6a4dd4d4bea792d127a301da498279ef145fd",
+    "lab/da5fb5208403_PB08_I02_BUSINESS_CASE_LAB_FROZEN_v1_0_0.zip": "da5fb5208403dbd20a79254a51e64e0c746377fe45c16bb4ae7f15c6aff7a228"
+  },
+  "gateway_revision": 2,
+  "gateway_preferences": {
+    "i42-validacion": {
+      "author_route": "ie-authoring-openai",
+      "evaluator_route": "ie-authoring-anthropic",
+      "refinement": true,
+      "refiner_route": "ie-authoring-openai",
+      "strategy": "A0"
+    }
+  },
+  "role_authority_count": 0,
+  "lab_records": [
+    {
+      "pilot": "B",
+      "family": "business-case",
+      "archive": "84d5f4e122c3_PB05_I03_BUSINESS_CASE_LAB_FROZEN_v1_0_0.zip",
+      "archive_sha256": "84d5f4e122c3a44ed2f461b48d71971551b911698850a5198987aa614984fa2f",
+      "raw_path": "B/02_BUSINESS_CASE.md",
+      "raw_sha256": "cafa8651c8d841a75db54220bace9dca32ff4b4473c6b92dbe064e6443c60e86",
+      "raw_verified": true,
+      "selected_slot": "E01-B0-H",
+      "q2_mean": 4.95,
+      "scope": "LAB_EXPERIMENTAL_ONLY",
+      "owner_act_sha256": "3cb89463424afee52d9ededff4e7bec54e54e0fd15ec595b5d33e1ab1dc93369"
+    },
+    {
+      "pilot": "B",
+      "family": "discovery",
+      "archive": "a567834ea2b2_PB05_I02_DISCOVERY_LAB_FROZEN_v1_0_0.zip",
+      "archive_sha256": "a567834ea2b2a506d70f8593798fe3b73c41c830c728298e76c316c66612626f",
+      "raw_path": "B/01_DISCOVERY.md",
+      "raw_sha256": "d52ee7e293fdac3b46867898d9a0414dd61d07d962df6a3ead6dcdf8cab1e5ea",
+      "raw_verified": true,
+      "selected_slot": "E01-B0-H",
+      "q2_mean": 4.85,
+      "scope": "LAB_EXPERIMENTAL_ONLY",
+      "owner_act_sha256": "40ba6bf73ec79bc82dd45d36a47164df07cbaee9c7ebdae086e612d0c2fe130e"
+    },
+    {
+      "pilot": "H1",
+      "family": "discovery",
+      "archive": "3ef91fe954ac_PB08_I01_DISCOVERY_LAB_FROZEN_v1_0_0.zip",
+      "archive_sha256": "3ef91fe954acc1076c4e413cc9c38d316d3a965c5740cb2ce8c495f3cb8ba505",
+      "nested_generation_archive": "PB08_I01_GEN_EVIDENCE_v1_0_0.zip",
+      "nested_generation_sha256": "8b4bdd0b4ab1a8bbede0dd6c69ce70c5b9873a4e25f64d501a828364ba16d38a",
+      "candidates": [
+        {
+          "slot": "E01-A0",
+          "model": "gpt-6.1-sol",
+          "observed_model_identity": {
+            "created": 1790552874,
+            "id": "gpt-6.1-sol",
+            "object": "model",
+            "owned_by": "system"
+          },
+          "model_digest": "NOT_EXPOSED",
+          "raw_sha256": "9a28a2cadfd109c57eda3b1ebbda64e5f13d8d620b9cf73f06a9fb70595e1af0",
+          "raw_verified": true,
+          "receipt_sha256": "e3fb6ebe6e84a320160cb3df095d277568287593b22c92dc71f0adfd8983e725",
+          "q1_status": "Q1_PASS_OBJECTIVE_ONLY",
+          "q2_score": 4.85,
+          "rubric_sha256": "431ffc4833bfc0f27427c8183b64f493bc22b59d8c9cfbc680958e179838b732",
+          "source_set_sha256": "f0a05af96a3402d4cff9373b1b55f4e87d46a2ca7708cd267247ba341a87b1f8"
+        },
+        {
+          "slot": "E01-B0-H",
+          "model": "gpt-6.1-sol",
+          "observed_model_identity": {
+            "created": 1790552874,
+            "id": "gpt-6.1-sol",
+            "object": "model",
+            "owned_by": "system"
+          },
+          "model_digest": "NOT_EXPOSED",
+          "raw_sha256": "c19b5891219b21562036c836074caf9cd7687685b282670588ae777bca7bc071",
+          "raw_verified": true,
+          "receipt_sha256": "82992bb73ec64d8e8fedbd0810bed3aa99e1ec0df2a306ee1c03276b1f02f5c9",
+          "q1_status": "Q1_PASS_OBJECTIVE_ONLY",
+          "q2_score": 4.85,
+          "rubric_sha256": "431ffc4833bfc0f27427c8183b64f493bc22b59d8c9cfbc680958e179838b732",
+          "source_set_sha256": "f0a05af96a3402d4cff9373b1b55f4e87d46a2ca7708cd267247ba341a87b1f8"
+        }
+      ],
+      "evaluation_files": {
+        "DECLARACION_R1.txt": "97d6dae1dc6dc393c27bff53b2a5f049b74bbbdb4f09384973b84fa18eebca28",
+        "DECLARACION_R2.txt": "65ce026c652d4070b019d686e76bcd13f6ff0309a5d31e5ae49c19d4ccf7f06c",
+        "SCORES_R1.csv": "c5193e85d7181b00dc29afdeb78efd1706bd460c7d13f6212026c4b58a9dc46a",
+        "SCORES_R2.csv": "fd5070c963b416bcf92fdb7bab6f4ebd85a67626f62859f73416b37dd438af80",
+        "REFINEMENT_DECISION.json": "af3d7ff53a2b411eb5c537ca1589c9b75b2b9f709013c0bcd3dfe49a8df5e419"
+      },
+      "refinement": {
+        "delta": "NOT_APPLICABLE",
+        "manual_repair": false,
+        "new_calls": 0,
+        "no_new_raw": true,
+        "original_preregistration": {
+          "max_pairs_per_model": 1,
+          "paired_only": true,
+          "selection": "material reparable defect in comparable pair; no business decision by model",
+          "status": "NOT_RUN_PENDING_CRITIQUE_AND_SEPARATE_PERMISSION"
+        },
+        "result": "NOT_RUN_NO_REQUIRED_REPAIR_OF_SELECTED; rejected local candidates have real defects but no additional generation necessary to achieve eligible Discovery; no new authorization"
+      }
+    },
+    {
+      "pilot": "H1",
+      "family": "business-case",
+      "archive": "da5fb5208403_PB08_I02_BUSINESS_CASE_LAB_FROZEN_v1_0_0.zip",
+      "archive_sha256": "da5fb5208403dbd20a79254a51e64e0c746377fe45c16bb4ae7f15c6aff7a228",
+      "nested_generation_archive": "PB08_I02_GEN_EVIDENCE_v1_0_0.zip",
+      "nested_generation_sha256": "189f8b7d7916fadbe48e3649b75ee25da6cd78417949c8f3cfcb3d38e2261c02",
+      "candidates": [
+        {
+          "slot": "E01-A0",
+          "model": "gpt-6.1-sol",
+          "observed_model_identity": {
+            "created": 1790552874,
+            "id": "gpt-6.1-sol",
+            "object": "model",
+            "owned_by": "system"
+          },
+          "model_digest": "NOT_EXPOSED",
+          "raw_sha256": "5217d24a6c49372261794cdca17f86202c711e7c80f0d4386f7a62cc0fa95747",
+          "raw_verified": true,
+          "receipt_sha256": "01027f2402136569c51c4b40b8d74d2ac818e54edeea185e41f3f8f35800c1dd",
+          "q1_status": "Q1_PASS_OBJECTIVE_ONLY",
+          "q2_score": 4.85,
+          "rubric_sha256": "6722d3d53afcbd2c7a75910a46b5ac99987113bccdf0ef7e332eb74d00b5f2db",
+          "source_set_sha256": "14a8895e096ee2bcc51b9dad38c34081de51165f00b9dbdd4783630016c1e57d"
+        },
+        {
+          "slot": "E01-B0-H",
+          "model": "gpt-6.1-sol",
+          "observed_model_identity": {
+            "created": 1790552874,
+            "id": "gpt-6.1-sol",
+            "object": "model",
+            "owned_by": "system"
+          },
+          "model_digest": "NOT_EXPOSED",
+          "raw_sha256": "12770fdb5240ad691e465397a6f8271e51bcc477105b626d8f1f24c39e7ca0fe",
+          "raw_verified": true,
+          "receipt_sha256": "ad072b292856a9f7d74a424fa14c20b9b1a40918c8b26ee4c34d55bf393bf9b4",
+          "q1_status": "Q1_PASS_OBJECTIVE_ONLY",
+          "q2_score": 4.8,
+          "rubric_sha256": "6722d3d53afcbd2c7a75910a46b5ac99987113bccdf0ef7e332eb74d00b5f2db",
+          "source_set_sha256": "14a8895e096ee2bcc51b9dad38c34081de51165f00b9dbdd4783630016c1e57d"
+        }
+      ],
+      "evaluation_files": {
+        "DECLARACION_R1.txt": "0838e71a827580f106d9f35a94932554933b55cc0cb0a0547956e1971765ac27",
+        "DECLARACION_R2.txt": "a2aaf217f16dec3d818366868575df83b7c916b41bed13e68fdfcab2e3391d12",
+        "SCORES_R1.csv": "654bc90ff8917b2aa6e78dc4089dfef8675e8d7a5d862d87b446b3d8e13db725",
+        "SCORES_R2.csv": "ea26ec653d74afa73745fb0dbd2901e1ac9525a6df26d69cc132ba373b5d4c49",
+        "REFINEMENT_DECISION.json": "16bb2956dfadcfc87cb04cdc41cbb1c37daf6aa68b36fbb3abd981e51a70337a"
+      },
+      "refinement": {
+        "calls": 0,
+        "plan_sha256": "2761beff0915a1008913b8c578e3af0140d7053bbf3546a236e7546539f16d83",
+        "reason": "Sufficient selected document, both external candidates without findings; no need for paired repair of excluded models in this round. Preserve original slots and preregistration.",
+        "release": {
+          "manifest_sha256": "d4c3efbecf0a61e25d8aa85e39379b62c19249d16d9bb5fca33d215f6e217504",
+          "package_sha256": "c6da4c94018010456a6d47e93455e7a8811a76af3241e0b63c2fccb8384da7c9",
+          "profile_rubric_binding_sha256": "371bede4e269fcafac165627b6fe5ed1e3df1101505ebc54d86dd4eb8945290d",
+          "release_id": "DEVPL_AUTHORING_ENGINE_HG_v1_0_0"
+        },
+        "status": "NO_OP_WITH_EVIDENCE"
+      }
+    }
+  ],
+  "i01_api_evaluation": {
+    "archive_sha256": "7b66318b8b033c446a6267b4b7b08a4b05fae1c2a65c94016c8d9821299f6bbd",
+    "family": "product-vision",
+    "receipts": [
+      {
+        "kind": "historical",
+        "provider": "anthropic",
+        "model": "claude-sonnet-5-5",
+        "role": "EVALUATOR_PRIMARY",
+        "result_sha256": "280a832a96f87591c997c0153aafdf25faac20ee601379e0559a71d8edd1c191",
+        "q2_sha256": "2392eb1e7da0902d9e6ae460a48d5c4fef419bdf610150554f399da37f0293a3",
+        "status": "REVIEW_REQUIRED"
+      },
+      {
+        "kind": "reevaluation",
+        "provider": "anthropic",
+        "model": "claude-sonnet-5-5",
+        "role": "REEVAL_PRIMARY",
+        "result_sha256": "467bb79111be5d32911d15c9b52ca01874e736f9eb25ac7ef1c5bb2490396406",
+        "q2_sha256": "1270c50eaa074ca3b48ee377920413b3ee68823156911244294983de9525ca4d",
+        "status": "E_OPERATIONAL_PILOT_WITH_FINDINGS"
+      }
+    ]
+  },
+  "disposition": {
+    "author": "HISTORICAL_COMPETENCE_SUPPORTED_DISCOVERY_BUSINESS_CASE_PENDING_CURRENT_BINDING",
+    "evaluator": "HISTORICAL_FAMILY_EVIDENCE_PLUS_I01_API_EVIDENCE_PENDING_EXACT_SCOPE_BINDING",
+    "refiner": "NOT_DEMONSTRATED_BY_THESE_H1_ROUNDS_OPTIONAL",
+    "i02_b": "TECHNICAL_ACCEPTANCE_PRESERVED_OPERATIONAL_ELIGIBILITY_PENDING",
+    "f09": "OWNER_DIRECTIVE_REMOVE_INDEPENDENT_REVIEW_REQUIREMENT_PROSPECTIVELY_FOR_I02_B_CONTINUITY_RETAIN_TECHNICAL_CHECKS_NO_CLAIM_OF_INDEPENDENCE",
+    "spend_authorized": false,
+    "runtime_authority_granted": false
+  },
+  "notes": [
+    "This dossier is not an APPROVED role authority and must not be loaded as one.",
+    "Owner directive recorded from the current prompt; repository overlay not applied.",
+    "No independent reviewer is claimed. Separate author/evaluator model and quality controls remain."
+  ]
+}

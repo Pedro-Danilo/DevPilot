@@ -390,7 +390,7 @@ class ArtifactDependencyResolver:
 
 DEFAULT_PRODUCT_DEFINITION_DEPENDENCY_PROFILES_PATH = Path("docs/validation/product_definition_dependency_profiles.json")
 
-def load_product_definition_dependency_profiles(root: Path, path: str | Path = DEFAULT_PRODUCT_DEFINITION_DEPENDENCY_PROFILES_PATH) -> tuple[ArtifactDependencyProfile, ...]:
+def load_product_definition_dependency_profiles(root: Path, path: str | Path = DEFAULT_PRODUCT_DEFINITION_DEPENDENCY_PROFILES_PATH, *, include_variants: bool = False) -> tuple[ArtifactDependencyProfile, ...]:
     """Load MP-1 Product Definition dependency contracts into the existing resolver model.
 
     The data file is a contract catalog only; resolution remains exclusively in
@@ -402,7 +402,9 @@ def load_product_definition_dependency_profiles(root: Path, path: str | Path = D
         raise ArtifactDependencyResolutionError("product definition dependency profile catalog is not approved")
     profiles: list[ArtifactDependencyProfile] = []
     seen: set[str] = set()
-    for item in payload.get("profiles", []):
+    legacy_items = payload.get("profiles", [])
+    items = [*legacy_items, *payload.get("variants", [])] if include_variants else legacy_items
+    for item in items:
         profile_id = _non_empty(item.get("profile_id"), "profile_id")
         if profile_id in seen:
             raise ArtifactDependencyResolutionError(f"duplicate dependency profile: {profile_id}")
@@ -411,13 +413,17 @@ def load_product_definition_dependency_profiles(root: Path, path: str | Path = D
             return DependencyRequirement(artifact_type=str(row.get("artifact_type") or ""), min_authority_rank=int(row.get("min_authority_rank", 0)), required_lifecycle=str(row.get("required_lifecycle") or "FROZEN"), max_age_days=row.get("max_age_days"), namespace=row.get("namespace"), allow_unknown_freshness=bool(row.get("allow_unknown_freshness", False)))
         profiles.append(ArtifactDependencyProfile(profile_id=profile_id, artifact_type=str(item.get("artifact_type") or ""), profile_version=str(item.get("profile_version") or "1.0.0"), required_upstream=tuple(req(row) for row in item.get("required_upstream", [])), optional_supporting=tuple(req(row) for row in item.get("optional_supporting", [])), decision_register_types=tuple(str(v) for v in item.get("decision_register_types", [])), policy_refs=tuple(str(v) for v in item.get("policy_refs", [])), allowed_namespaces=tuple(str(v) for v in item.get("allowed_namespaces", [])), excluded_sources=tuple(str(v) for v in item.get("excluded_sources", [])), max_context_tokens=int(item.get("max_context_tokens", 4096)), grounding_step_id=item.get("grounding_step_id"), grounding_required=bool(item.get("grounding_required", False))))
     expected = {"product-vision", "mvp-scope", "requirements-specification"}
-    actual = {p.artifact_type for p in profiles}
+    actual = {p.artifact_type for p in profiles if p.profile_id in {x["profile_id"] for x in legacy_items}}
     if actual != expected:
         raise ArtifactDependencyResolutionError(f"product definition dependency profiles incomplete: {sorted(actual)}")
     return tuple(profiles)
 
-def select_product_definition_dependency_profile(root: Path, artifact_type: str) -> ArtifactDependencyProfile:
-    matches = [p for p in load_product_definition_dependency_profiles(root) if p.artifact_type == artifact_type]
+def select_product_definition_dependency_profile(root: Path, artifact_type: str, *, profile_id: str | None = None, profile_version: str | None = None) -> ArtifactDependencyProfile:
+    if (profile_id is None) != (profile_version is None):
+        raise ArtifactDependencyResolutionError("dependency variant requires exact id and version")
+    matches = [p for p in load_product_definition_dependency_profiles(root, include_variants=profile_id is not None)
+               if p.artifact_type == artifact_type and (profile_id is None or
+                   p.profile_id == profile_id and p.profile_version == profile_version)]
     if len(matches) != 1:
         raise ArtifactDependencyResolutionError(f"dependency profile unavailable or ambiguous: {artifact_type}")
     return matches[0]

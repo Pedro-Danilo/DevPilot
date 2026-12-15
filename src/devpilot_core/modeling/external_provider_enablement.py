@@ -228,6 +228,8 @@ class ExternalProviderEnablementService:
             import time
             require(not selected.get('audit_only') and time.time()<selected['proof']['expires_at'],'E_ROLE_AUDIT_OR_EXPIRED_NO_DISPATCH')
             proof=selected['proof'];authorization.check(request.role,request.provider)
+            if binding.get('artifact_key'):
+                require(binding['artifact_key']['workspace_id']==authorization.workspace and binding['artifact_key']['semantic_type'] in proof['artifact_types'] and binding.get('artifact_binding_sha256'),'E_ROLE_ARTIFACT_SCOPE')
             require(request.role in selected['roles'] and (authorization.workspace in proof['workspace_ids'] or proof.get('all_owner_workspaces') is True) and authorization.data_class in proof['data_classes'] and request.output_cap<=selected['max_output_tokens'],'E_ROLE_AUTHORITY_SCOPE')
             require(binding.get('schema')=='IE-E-WORKSPACE/2' and binding['external_http'] is True and binding['source_write'] is False,'E_ACT_DENIED')
             state=self.store.load().get('providers',{}).get(selected['provider_id'],{})
@@ -240,6 +242,7 @@ class ExternalProviderEnablementService:
             if not (route.route_status=='selected' and route.model_id==selected['model_id'] and route.provider_id==selected['provider_id'] and route.fallback_from_access_route_id is None):
                 raise ERoutePreflightDenied({'roles':[route_failure(request,route,scoped,usage)]})
             return route.to_dict()
+        require(not binding.get('artifact_key'),'E_ARTIFACT_COMPETENCE_EVIDENCE_REQUIRED')
         row=p.get('providers',{}).get(request.provider,{})
         model,host,path,_,_=MODELS[request.provider]
         require(p.get('enabled') is True and p.get('runtime_default') is False and

@@ -31,11 +31,19 @@ def workspace_runtime(tmp_path,monkeypatch):
     r=client.post('/api/v1/auth/bootstrap/owner',json={'username':'fixture.owner','display_name':'Fixture Owner','password':PASSWORD},headers={'origin':ORIGIN});assert r.status_code==201,r.text
     h={'origin':ORIGIN,'X-DevPilot-CSRF':str(client.cookies.get('devpilot_csrf') or '')}
     payload=_intake(target);payload.update(project_id=target.name,project_name='Biblioteca de barrio',business_need='Registrar préstamos y existencias.')
-    r=client.post('/api/v1/project-entry/dry-run',json={'intake':payload},headers=h);assert r.status_code==200,r.text
-    dry=r.json()['data']['dry_run'];exact={'intake':payload,'expected_plan_hash':dry['plan_hash'],'expected_preimage_hash':dry['preimage_hash']}
-    r=client.post('/api/v1/project-entry/execution-approval-request',json={**exact,'reason':'I41 isolated B inputs','ttl_minutes':30},headers=h);assert r.status_code==200,r.text
-    aid=r.json()['data']['approval']['approval_id'];r=client.post(f'/api/v1/approvals/{aid}/approve',json={'reason':'Approve exact B bootstrap'},headers=h);assert r.status_code==200,r.text
-    r=client.post('/api/v1/project-entry/execute',json={**exact,'approval_id':aid,'dependency_mode':'defer-network'},headers=h);assert r.status_code==200,r.text
+    # Replay the pre-rollout bootstrap contract in this disposable fixture.
+    # New v2 intakes now pin the successor catalog; this test covers native I01.
+    from unittest.mock import patch
+    from devpilot_core.application.pre_code_catalog import PreCodeCatalog
+    original_pin=PreCodeCatalog.pin
+    with patch.object(PreCodeCatalog,'pin',lambda self,version: None if version=='2.0.0' else original_pin(self,version)):
+        r=client.post('/api/v1/project-entry/dry-run',json={'intake':payload},headers=h);assert r.status_code==200,r.text
+        dry=r.json()['data']['dry_run'];exact={'intake':payload,'expected_plan_hash':dry['plan_hash'],'expected_preimage_hash':dry['preimage_hash']}
+        r=client.post('/api/v1/project-entry/execution-approval-request',json={**exact,'reason':'I41 isolated B inputs','ttl_minutes':30},headers=h);assert r.status_code==200,r.text
+        aid=r.json()['data']['approval']['approval_id'];r=client.post(f'/api/v1/approvals/{aid}/approve',json={'reason':'Approve exact B bootstrap'},headers=h);assert r.status_code==200,r.text
+        r=client.post('/api/v1/project-entry/execute',json={**exact,'approval_id':aid,'dependency_mode':'defer-network'},headers=h);assert r.status_code==200,r.text
+    receipt=json.loads((target/'.devpilot/bootstrap-execution.json').read_bytes())
+    assert 'pre_code_catalog_selection' not in receipt
     assert bind_persisted_project_runtime(root).applied
     # Explicit authority fixture for operational SINGLE tests. This is local to
     # the disposable backend and is not a contractual decision for the product.
@@ -60,7 +68,9 @@ def test_native_workspace_e(workspace_runtime,monkeypatch,strategy):
         packet=json.loads(data['messages'][0]['content']);res={k:packet[k] for k in ('alias','commitment','rubric_version')};res.update(intent='AUTHORING_PASS',fidelity='PASS',coverage='PASS',authority='PASS',structural='PASS',rows=[dict(slot=s,score=4,severity='NONE',kind='QUOTE',quote='Propuesta documentada número 0.',reason='Fixture únicamente',finding='') for s in packet['rubric_slots']]);return claude(json.dumps(res,ensure_ascii=False))
     monkeypatch.setattr(authoring_e,'_https_post',spy)
     p=c.get('/api/v1/guided-sdlc/pre-code',headers=h);assert p.status_code==200,p.text
-    d=p.json()['data']['pre_code']['authoring_e'];assert d['status']=='CONFIGURE_E',d
+    projection=p.json()['data']['pre_code']
+    assert projection['catalog_kind']=='LEGACY' and projection['current_stage_id']=='product-vision' and len(projection['stages'])==7
+    d=projection['authoring_e'];assert d['status']=='CONFIGURE_E',d
     policy={'strategy':strategy,'mode':'SINGLE_PILOT_UNCALIBRATED','author':'gpt-6.1-sol','evaluator':'claude-sonnet-5-5','refinement':False,'cap_micro_usd':3000000,'sources':{'business-need':'Registrar préstamos y existencias.','project-context':'Biblioteca de barrio.','owner-constraints':'No automatizar decisiones sensibles.'},'egress_confirmed':True}
     if strategy=='B0-H':
         policy['evidence_links']=[{'obligation':o,'source_id':'business-need','quote':'Registrar préstamos y existencias.'} for o in row['obligations']]

@@ -1,0 +1,64 @@
+{
+  "schema": "IE-E-PILOT-COMPETENCE/1",
+  "status": "APPROVED",
+  "decision_id": "DEC-IE-I42-REFINE-PILOT-20261213",
+  "model_id": "claude-sonnet-5-5",
+  "canonical_model_id": "claude-sonnet-5-5",
+  "provider_id": "anthropic",
+  "model_version": "claude-sonnet-5-5",
+  "model_family": "claude-sonnet-5.5",
+  "version_observability": "Observed provider API alias; immutable weight/version digest not exposed; no equivalence or calibration claim",
+  "transport": "anthropic-messages",
+  "endpoint": "https://api.anthropic.com/v1/messages",
+  "secret_ref": "ANTHROPIC_API_KEY",
+  "access_route": "ie-authoring-anthropic",
+  "roles": [
+    "EVALUATOR_PRIMARY",
+    "REEVAL_PRIMARY"
+  ],
+  "artifact_types": [
+    "business-case"
+  ],
+  "workspace_ids": [
+    "i42-validacion"
+  ],
+  "data_classes": [
+    "OWNER_AUTHORIZED_WORKSPACE_STAGING"
+  ],
+  "context_tokens": 1000000,
+  "max_input_tokens": 128000,
+  "max_output_tokens": 16384,
+  "price_ref": "STANDARD_2026-12-12:COR05_STANDARD_CACHE_V1:native-exact-rebind",
+  "price": {
+    "state": "known",
+    "currency": "USD",
+    "input_per_1k_usd": 0.002,
+    "output_per_1k_usd": 0.01,
+    "cache_read_per_1k_usd": 0.0001,
+    "cache_write_per_1k_usd": 0.004
+  },
+  "expires_at": 1798779599,
+  "competence_verified": false,
+  "privacy_terms_verified": true,
+  "license_verified": true,
+  "retention_verified": true,
+  "qualification": "LIMITED_REFINEMENT_PILOT_PENDING_MATERIAL/1",
+  "independent_evidence_refs": [
+    "docs/validation/IE_I42_REBIND_EVIDENCIA.json#lab_records",
+    "docs/validation/IE_I42_REBIND_EVIDENCIA.json#i01_api_evaluation"
+  ],
+  "evidence_manifest_sha256": "d3dd0c8cd49290710f8886c3a55b7e3c2b22a48389df44a6331122498775e95c",
+  "basis": "Prospective Owner pilot admission. Existing I01 policy already names REFINER and REEVAL_PRIMARY for exact native routes. B/H1 empirical author/evaluator evidence; I01 actual reevaluation; real Discovery two roles; C-REC four-role simulated test. No direct real refiner receipt identified. No claim of role validation or calibration. Qualification remains mandatory before I02 closure. Existing business case scope only; one optional focal refinement if eligible and authorized. No cost or dispatch granted by role registration.",
+  "conditions": "Owner explicitly confirms applicability of public commercial terms, rights and non-sensitive pilot data before materialization. No ZDR claim, no credential assertion, no cycle permission or monetary authority.",
+  "provider_sources_ref": "docs/validation/IE_I42_ROLE_BASIS.md",
+  "calibration_accepted": false,
+  "permissions_granted": false,
+  "external_calls_authorized": 0,
+  "material_qualification_pending": true,
+  "pilot_admission": {
+    "base_ref": "docs/validation/IE_I42_ROLE_ANTHROPIC.json",
+    "base_sha256": "679417792ffaec01257beef71a461b274446b0feaa0b6f983cc88ff2dd58ce49",
+    "evidence_ref": "docs/validation/IE_I42_REFINE_BASIS.json",
+    "evidence_sha256": "aa626109801e291a905daa8d4f2b4050ac537b2caa032745f9ed58dbbda1cfa9"
+  }
+}

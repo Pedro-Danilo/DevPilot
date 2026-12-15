@@ -29,7 +29,7 @@ import { renderAccountRoleView } from './pages/AccountRoleView';
 import { renderSessionBanner } from './components/SessionBanner';
 import { renderExperienceModeControl } from './components/ExperienceModeControl';
 import { renderHelpSystemView } from './pages/HelpSystemView';
-import { renderShellProjectContext } from './components/ShellProjectContext';
+import { PROJECT_CONTEXT_CHANGED, renderShellProjectContext } from './components/ShellProjectContext';
 import { breadcrumbItems, groupVisibleRoutes, navigationGroupForPath } from './ux/navigationPresentation';
 import { initializeExperienceMode, readExperienceMode } from './ux/experienceMode';
 import './styles.css';
@@ -153,7 +153,12 @@ function renderApplication(target: HTMLElement, session: AuthSessionContext): vo
   shell.append(skipLink, utility, renderPrimaryNavigation(currentPath, journey, Boolean(handoffApprovalId)));
   if (route) shell.append(renderBreadcrumbs(route, Boolean(handoffApprovalId)));
   const showProjectContext = Boolean(route && journey?.phase === 'project' && !handoffApprovalId && (route.scope === 'project' || route.scope === 'entry-or-project'));
-  if (showProjectContext) shell.append(renderShellProjectContext(() => readStoredToken()));
+  if (showProjectContext) {
+    const context = renderShellProjectContext(() => readStoredToken());
+    shell.append(context.element);
+    // Listener lifetime follows this shell. No browser-storage authority.
+    shell.addEventListener(PROJECT_CONTEXT_CHANGED, context.refresh);
+  }
   const page = document.createElement('div'); page.className = 'route-page'; page.id = 'route-main'; page.setAttribute('role', 'main'); page.setAttribute('tabindex', '-1'); page.dataset.routePath = currentPath;
   if (!route) page.append(renderNotFound(currentPath));
   else if (route.path === '/') renderDashboard(page, session, new URLSearchParams(globalThis.location.search).get('guard'));

@@ -13,7 +13,7 @@ EVAL_CAP=16384
 REFINE_CAP=16384
 SINGLE='SINGLE_PILOT_UNCALIBRATED'
 
-def plan(ctx,*,strategy='A0',refinement=False,author_provider='openai',evaluator_provider='anthropic',mode=SINGLE,secondary_provider=None,refiner_provider=None):
+def plan(ctx,*,root=None,strategy='A0',refinement=False,author_provider='openai',evaluator_provider='anthropic',mode=SINGLE,secondary_provider=None,refiner_provider=None,phased=False):
     t,p,e=quality.context_parts(ctx);require(strategy in ('A0','B0-H') and type(refinement) is bool,'E_PLAN_INVALID')
     require(author_provider in MODELS and evaluator_provider in MODELS and author_provider!=evaluator_provider,'E_ROLE_PLAN_MISMATCH')
     require(mode in (SINGLE,'DUAL'),'E_MODE_NOT_AUTHORIZED')
@@ -31,7 +31,20 @@ def plan(ctx,*,strategy='A0',refinement=False,author_provider='openai',evaluator
     # Reserve the judge's full bounded input before the candidate exists. No
     # reduction of output caps to make the price fit the remaining budget.
     from devpilot_core.modeling.authoring_role_binding import cost_upper
-    def upper(provider,output):return cost_upper(provider,MAX_INPUT,output)
+    if phased:
+        require(root is not None and mode==SINGLE and refinement,'E_PHASE_SCOPE')
+        from devpilot_core.modeling.authoring_token_scope import phase_role_input_upper
+        future={'EVALUATOR_PRIMARY':(evaluator_provider,EVAL_CAP),'REFINER':(refiner_provider,REFINE_CAP),'REEVAL_PRIMARY':(evaluator_provider,EVAL_CAP)}
+        inputs=phase_role_input_upper(root,author,future)
+        return author,{'AUTHOR':author.cap(),**{role:cost_upper(provider,inputs[role],output) for role,(provider,output) in future.items()}}
+    future_input=MAX_INPUT
+    from devpilot_core.modeling.authoring_role_binding import ARTIFACT_SCOPE
+    if root is not None and ARTIFACT_SCOPE.get() and mode==SINGLE and (refinement or t['artifact_type'] in ('product-vision','mvp-scope')):
+        from devpilot_core.modeling.authoring_token_scope import successor_refinement_input_upper
+        future={'EVALUATOR_PRIMARY':(evaluator_provider,EVAL_CAP)}
+        if refinement:future.update(REFINER=(refiner_provider,REFINE_CAP),REEVAL_PRIMARY=(evaluator_provider,EVAL_CAP))
+        future_input=successor_refinement_input_upper(root,author,future)
+    def upper(provider,output):return cost_upper(provider,future_input,output)
     caps={'AUTHOR':author.cap(),'EVALUATOR_PRIMARY':upper(evaluator_provider,EVAL_CAP)}
     if mode=='DUAL':caps['EVALUATOR_SECONDARY']=upper(secondary_provider,EVAL_CAP)
     if refinement:caps.update(REFINER=upper(refiner_provider,REFINE_CAP),REEVAL_PRIMARY=upper(evaluator_provider,EVAL_CAP))
@@ -44,14 +57,14 @@ def _result(ledger,cycle,role,expected_request):
     if row['status'] not in ('SETTLED','BOUNDED') or not row['receipt']:return None
     receipt=strict_json(row['receipt']);res=parse_response(receipt['provider'],row['raw']);require(receipt['role']==role and receipt['model']==MODELS[receipt['provider']][0] and receipt['cost_micro_usd']==row['cost'] and receipt['raw_sha256']==sha(res['text']) and receipt['wire_response_sha256']==sha(row['raw']) and receipt['request_sha256']==row['request']==expected_request,'E_STORED_RECEIPT_DRIFT');return res,receipt
 
-def run(ctx,ledger,auth,*,root,strategy='A0',refinement=False,post=None,live=None,recheck=lambda:None,resume_cycle=None,reuse_author=False,mode=None):
+def run(ctx,ledger,auth,*,root,strategy='A0',refinement=False,post=None,live=None,recheck=lambda:None,resume_cycle=None,reuse_author=False,mode=None,phased=False,continue_refinement=False,phase_grant=None,replay_only=False):
     require(post is not None or live is not None,'E_LIVE_RUNTIME_NOT_ENABLED')
     t,p,e=quality.context_parts(ctx)
     require(type(auth) is EAuthorization and auth.workspace==t['key']['workspace_id'] and auth.source_set_sha256==e['source_set_sha256'],'E_CONTEXT_AUTH_MISMATCH')
     roles=dict(auth.role_providers);author_provider=roles.get('AUTHOR');evaluator_provider=roles.get('EVALUATOR_PRIMARY')
     mode=mode or ('DUAL' if 'EVALUATOR_SECONDARY' in roles else SINGLE)
     secondary_provider=roles.get('EVALUATOR_SECONDARY');refiner_provider=roles.get('REFINER',author_provider)
-    author,caps=plan(ctx,strategy=strategy,refinement=refinement,author_provider=author_provider,evaluator_provider=evaluator_provider,mode=mode,secondary_provider=secondary_provider,refiner_provider=refiner_provider)
+    author,caps=plan(ctx,root=root,strategy=strategy,refinement=refinement,author_provider=author_provider,evaluator_provider=evaluator_provider,mode=mode,secondary_provider=secondary_provider,refiner_provider=refiner_provider,phased=phased)
     expected={'AUTHOR':author_provider,'EVALUATOR_PRIMARY':evaluator_provider}
     if mode=='DUAL':expected['EVALUATOR_SECONDARY']=secondary_provider
     if refinement:expected.update(REFINER=refiner_provider,REEVAL_PRIMARY=evaluator_provider)
@@ -65,8 +78,12 @@ def run(ctx,ledger,auth,*,root,strategy='A0',refinement=False,post=None,live=Non
     if not any(row['cycle']==cycle for row in ledger.view()['attempts']):
         for role,provider in expected.items():auth.check(role,provider)
     if resume_cycle is None:
-        scoped=live.limited_authority(auth) if live is not None and hasattr(live,'limited_authority') else None
-        ledger.reserve(cycle,auth.binding_sha256,caps,limited_authority=scoped)
+        # On replay do not renew a grant. Existing pins remain authoritative;
+        # every unsent stage is independently checked by live dispatch.
+        existing_phase=ledger.phase_state(cycle)['PHASE_PLAN'] if phased and any(row['cycle']==cycle for row in ledger.view()['attempts']) else None
+        scoped=({'sha256':existing_phase['authority'],'max_micro_usd':existing_phase['max_micro_usd'],'max_dispatches':existing_phase['max_dispatches']} if existing_phase else live.limited_authority(auth) if live is not None and hasattr(live,'limited_authority') else phase_grant if post is not None else None)
+        if phased:ledger.reserve(cycle,auth.binding_sha256,{k:caps[k] for k in ('AUTHOR','EVALUATOR_PRIMARY')},limited_authority=scoped,phase_caps=caps)
+        else:ledger.reserve(cycle,auth.binding_sha256,caps,limited_authority=scoped)
         if scoped and scoped.get('token_scope_snapshot'):
             ledger.checkpoint(cycle,'TECHNICAL_TOKEN_SCOPE',scoped['token_scope_snapshot'])
     else:
@@ -79,16 +96,40 @@ def run(ctx,ledger,auth,*,root,strategy='A0',refinement=False,post=None,live=Non
         require(resume_cycle==original,'E_RESUME_CYCLE_DRIFT');cycle=original
         rows={x['role']:x for x in ledger.view(cycle)['attempts']}
         require({k:v['cap_micro_usd'] for k,v in rows.items()}==old_caps and rows['AUTHOR']['status'] in ('SETTLED','BOUNDED') and rows['EVALUATOR_PRIMARY']['status']=='RESERVED','E_RESUME_LEDGER_STATE')
-    ledger.pin_job(cycle,{'workspace':auth.workspace,'authorization_sha256':auth.binding_sha256,'source_set_sha256':auth.source_set_sha256,'context_sha256':sha(ctx.common),'profile_version':p.get('profile_version'),'rubric_version':p['rubric_version'],'mode':mode,'strategy':strategy,'refinement':refinement})
+    pins={'workspace':auth.workspace,'authorization_sha256':auth.binding_sha256,'source_set_sha256':auth.source_set_sha256,'context_sha256':sha(ctx.common),'profile_version':p.get('profile_version'),'rubric_version':p['rubric_version'],'mode':mode,'strategy':strategy,'refinement':refinement}
+    from devpilot_core.modeling.authoring_role_binding import ARTIFACT_SCOPE
+    target=ARTIFACT_SCOPE.get()
+    if target:
+        require(target['artifact_key']==t['key'],'E_JOB_ARTIFACT_BINDING')
+        pins.update(artifact_key=t['key'],artifact_binding_sha256=target['binding_sha256'],stage_id=target['stage_id'])
+    if phased:pins['phase_contract']='IE-E-PHASE-RESERVATION/1'
+    ledger.pin_job(cycle,pins)
     def call(req):
-        old=_result(ledger,cycle,req.role,request_fingerprint(req,auth))
+        existing=any(row['role']==req.role for row in ledger.view(cycle)['attempts'])
+        old=_result(ledger,cycle,req.role,request_fingerprint(req,auth)) if existing else None
         if old is not None:return old
+        require(not replay_only,'E_REPLAY_NO_EGRESS')
         require((resume_cycle is None and not reuse_author) or req.role!='AUTHOR','E_RESUME_NEVER_AUTHOR')
-        recheck();return ModelAdapterRouter.generate_authoring_e(req,auth,ledger,cycle,root=root,post=post,live=live)
+        recheck()
+        if phased:
+            from devpilot_core.modeling.authoring_token_scope import phase_token_limit,phase_role_input_upper
+            auth.check(req.role,req.provider)
+            if live is not None:
+                grant=live.limited_authority(auth);current=ledger.phase_state(cycle)['PHASE_PLAN']
+                require(grant and grant['sha256']==current['authority'] and grant['max_micro_usd']==current['max_micro_usd'] and grant['max_dispatches']==current['max_dispatches'],'E_PHASE_GRANT_DRIFT')
+            future={'EVALUATOR_PRIMARY':(evaluator_provider,EVAL_CAP),'REFINER':(refiner_provider,REFINE_CAP),'REEVAL_PRIMARY':(evaluator_provider,EVAL_CAP)}
+            limit=author.upper() if req.role=='AUTHOR' else phase_role_input_upper(root,author,future)[req.role]
+            require(req.upper()<=limit,'E_PHASE_INPUT_RESERVE')
+            ledger.reserve_phase_request(cycle,binding=auth.binding_sha256,role=req.role,request=request_fingerprint(req,auth),input_upper=req.upper(),output_upper=req.output_cap,cost=req.cap(),token_limit=phase_token_limit(root))
+        return ModelAdapterRouter.generate_authoring_e(req,auth,ledger,cycle,root=root,post=post,live=live)
     raw,report,child,delta=b'',None,None,None
     result={'cycle':cycle,'mode':mode,'strategy':strategy,'status':'REVIEW_REQUIRED','owner_approved':False,'professional_full_acceptance':False,'source_write_allowed':False,'test_transport':post is not None}
     try:
         a,ar=call(author);raw=a['text'];result['author_receipt']=ar
+        # A transport failure is not a quality judgement on a document.
+        if ar.get('transport_error'):
+            ledger.release_unused(cycle)
+            return result|{'status':('TEST_ONLY_' if post is not None else '')+'E_PROVIDER_TRANSPORT_BLOCK','diagnostic':ar['transport_error'],'failed_role':'AUTHOR','raw':raw.decode(errors='replace'),'budget':ledger.view(cycle)}
         q=quality.q1_e(raw,ctx,completed=a['complete'],root=root);result['q1']=q
         ledger.checkpoint(cycle,'Q1',q)
         if not q['eligible_for_q2']:
@@ -97,8 +138,11 @@ def run(ctx,ledger,auth,*,root,strategy='A0',refinement=False,post=None,live=Non
         if ar['cost_micro_usd'] is None and not (resume_cycle is not None and ledger.read_attempt(cycle,'AUTHOR')['status']=='BOUNDED'):
             return result|{'status':'E_BILLING_RECONCILIATION_REQUIRED','raw':raw.decode(errors='replace'),'budget':ledger.view(cycle)}
         def evaluate(candidate,role):
-            packet,req=quality.evaluation_request(candidate,ctx,cycle=cycle,role=role,provider=roles[role],auth=auth,stored_request=ledger.read_attempt(cycle,role)['request'])
+            packet,req=quality.evaluation_request(candidate,ctx,cycle=cycle,role=role,provider=roles[role],auth=auth,stored_request=ledger.read_attempt(cycle,role)['request'] if any(row['role']==role for row in ledger.view(cycle)['attempts']) else None)
             resp,rr=call(req);result.setdefault('evaluation_receipts',{})[role]=rr
+            if rr.get('transport_error'):
+                result.update(failed_role=role,transport_diagnostic=rr['transport_error'])
+                require(False,'E_PROVIDER_TRANSPORT_BLOCK')
             require(resp['complete'],'E_Q2_INCOMPLETE');validated=quality.validate_e(candidate,packet,resp['text'])
             ledger.checkpoint(cycle,('CHILD_Q2_' if role.startswith('REEVAL') else 'Q2_')+role.rsplit('_',1)[1],validated)
             return validated,rr
@@ -125,7 +169,24 @@ def run(ctx,ledger,auth,*,root,strategy='A0',refinement=False,post=None,live=Non
         has_critical=any(r['severity']=='CRITICAL' for rep in reports.values() for r in rep['rows'])
         if refinement and targets and not has_critical and not verdict['thresholds_satisfied'] and all(r in ('HIGH_CRITICAL_UNRESOLVED','MEAN_BELOW_4','INDIVIDUAL_BELOW_3','MATERIAL_BELOW_4','MEDIUM_REVIEW_REQUIRED','DUAL_DISCREPANCY_RECONCILIATION_REQUIRED') for r in verdict['reasons']):
             req=ERequest('REFINER',refiner_provider,quality.REFINE_SYSTEM,canonical({'raw':raw.decode(),'targets':targets,'sources':e['sources']}).decode(),REFINE_CAP,e['source_set_sha256'])
-            rr,rrc=call(req);result['refiner_receipt']=rrc;require(rr['complete'],'E_REFINEMENT_INCOMPLETE');require(rrc['cost_micro_usd'] is not None,'E_REFINEMENT_BILLING_UNKNOWN')
+            if phased:
+                state=ledger.phase_state(cycle)
+                if not state['PHASE_CONTINUE'] and not continue_refinement:
+                    from devpilot_core.modeling.authoring_token_scope import phase_role_input_upper,phase_token_limit
+                    future={'EVALUATOR_PRIMARY':(evaluator_provider,EVAL_CAP),'REFINER':(refiner_provider,REFINE_CAP),'REEVAL_PRIMARY':(evaluator_provider,EVAL_CAP)}
+                    previous=sum(state['PHASE_REQUEST_'+r]['input_upper']+state['PHASE_REQUEST_'+r]['output_upper'] for r in ('AUTHOR','EVALUATOR_PRIMARY'))
+                    require(req.cap()<=caps['REFINER'] and req.upper()<=phase_role_input_upper(root,author,future)['REFINER'],'E_PHASE_INPUT_RESERVE')
+                    require(previous+req.upper()+req.output_cap<=phase_token_limit(root),'E_PHASE_AGGREGATE_TOKEN_CAP')
+                    require(ledger.view()['held_or_settled_micro_usd']+req.cap()<=ledger.cap,'E_PHASE_SUPPLEMENTAL_BUDGET')
+                    result.update(status='E_REFINEMENT_CONFIRM_REQUIRED',phase_preview={'raw_sha256':sha(raw),'refiner_request_sha256':request_fingerprint(req,auth),'refiner_cost_upper_micro_usd':req.cap(),'reeval_cost_ceiling_micro_usd':caps['REEVAL_PRIMARY'],'additional_author_calls':0})
+                    return result|{'raw':raw.decode(),'budget':ledger.view(cycle)}
+                if continue_refinement or state['PHASE_CONTINUE']:
+                    ledger.confirm_refinement(cycle,binding=auth.binding_sha256,raw_sha256=sha(raw),adjudication_sha256=digest(verdict),refiner_request_sha256=request_fingerprint(req,auth))
+            rr,rrc=call(req);result['refiner_receipt']=rrc
+            if rrc.get('transport_error'):
+                result.update(failed_role='REFINER',transport_diagnostic=rrc['transport_error'])
+                require(False,'E_PROVIDER_TRANSPORT_BLOCK')
+            require(rr['complete'],'E_REFINEMENT_INCOMPLETE');require(rrc['cost_micro_usd'] is not None,'E_REFINEMENT_BILLING_UNKNOWN')
             child,delta=quality.apply_refinement(raw,rr['text'],targets);result['delta']=delta;result['child']=child.decode()
             ledger.checkpoint(cycle,'REFINEMENT_DELTA',delta)
             qchild=quality.q1_e(child,ctx,completed=True,root=root);result['child_q1']=qchild
@@ -137,7 +198,8 @@ def run(ctx,ledger,auth,*,root,strategy='A0',refinement=False,post=None,live=Non
         ledger.release_unused(cycle)
     except (ValueError,KeyError,TypeError,UnicodeError) as exc:
         # Unknown/intent holds are not released; no retry and no promotion.
-        result['status']='E_REVIEW_OR_RECONCILIATION_REQUIRED'
+        result['status']='E_PROVIDER_TRANSPORT_BLOCK' if result.get('transport_diagnostic') else 'E_REVIEW_OR_RECONCILIATION_REQUIRED'
+        if result.get('transport_diagnostic'):ledger.release_unused(cycle)
         import re
         result['diagnostic']=str(exc) if re.fullmatch(r'E_[A-Z0-9_]{1,100}',str(exc)) else type(exc).__name__
     result.update(raw=raw.decode(errors='replace'),budget=ledger.view(cycle))

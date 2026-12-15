@@ -1,0 +1,410 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "schema_id": "devpilot.gsdlc05e.pre_code_wizard_catalog.v2",
+  "status": "engineering-technical-rollout-new-projects",
+  "version": "2.0.0",
+  "profile_id": "guided-pre-code-profile-v2",
+  "readiness_semantics": "Bounded authoring checkpoints; no global MIP phase advancement; future obligations block complete Pre-code readiness. No automatic migration or E grant.",
+  "authority": {
+    "mip_registry": ".devpilot/gsdlc/mip_workflow_registry.json",
+    "mip_registry_sha256": "b1d3b7b610e70a5d3ff40af49c5d4e98df6700000382cd11699accb7585d6fd5",
+    "first_phase": "INTAKE",
+    "last_phase": "TEST_PLAN"
+  },
+  "stages": [
+    {
+      "stage_id": "discovery",
+      "label": "Discovery",
+      "relative_path": "docs/00_product/problem_statement.md",
+      "profile_id": "discovery",
+      "advisor_step": "business-analysis",
+      "allowed_modes": [
+        "MANUAL",
+        "IMPORT",
+        "IE_D",
+        "IE_E"
+      ],
+      "order": 1,
+      "semantic_type": "discovery",
+      "mip_stage": "PROBLEM_DISCOVERY",
+      "mip_artifact_ids": [
+        "mip.artifact.phase01.01"
+      ],
+      "applicability": "REQUIRED",
+      "owner": "Owner",
+      "tranche": "I02",
+      "operative": true,
+      "professional_status": "REQUIRES_EXACT_FAMILY_AUTHORITY_AND_CONSENT",
+      "availability_reason": "D es diagnóstico sin API. E requiere competencia vigente por perfil, modo/riesgo, fuentes, consentimiento y reserva; configurar no autoriza despacho.",
+      "depends_on": [],
+      "dependency_profile_id": "i42-v2-discovery-inputs",
+      "dependency_profile_version": "2.0.0"
+    },
+    {
+      "stage_id": "business-case",
+      "label": "Business Case",
+      "relative_path": "docs/00_product/business_case.md",
+      "profile_id": "business-case",
+      "advisor_step": "business-analysis",
+      "allowed_modes": [
+        "MANUAL",
+        "IMPORT",
+        "IE_D",
+        "IE_E"
+      ],
+      "order": 2,
+      "semantic_type": "business-case",
+      "mip_stage": "BUSINESS_ANALYSIS",
+      "mip_artifact_ids": [
+        "mip.artifact.phase02.01"
+      ],
+      "applicability": "REQUIRED",
+      "owner": "Owner",
+      "tranche": "I02",
+      "operative": true,
+      "professional_status": "REQUIRES_EXACT_FAMILY_AUTHORITY_AND_CONSENT",
+      "availability_reason": "D es diagnóstico sin API. E requiere competencia vigente por perfil, modo/riesgo, fuentes, consentimiento y reserva; configurar no autoriza despacho.",
+      "depends_on": [
+        "discovery"
+      ],
+      "dependency_profile_id": "i42-v2-business-case-inputs",
+      "dependency_profile_version": "2.0.0"
+    },
+    {
+      "stage_id": "stakeholders",
+      "label": "Stakeholders",
+      "relative_path": "docs/00_product/stakeholder_map.md",
+      "profile_id": "stakeholders",
+      "advisor_step": "business-analysis",
+      "allowed_modes": [
+        "MANUAL",
+        "IMPORT",
+        "IE_D",
+        "IE_E"
+      ],
+      "order": 3,
+      "semantic_type": "stakeholders",
+      "mip_stage": "STAKEHOLDERS",
+      "mip_artifact_ids": [
+        "mip.artifact.phase03.01"
+      ],
+      "applicability": "REQUIRED",
+      "owner": "Owner",
+      "tranche": "I02",
+      "operative": true,
+      "professional_status": "REQUIRES_EXACT_FAMILY_AUTHORITY_AND_CONSENT",
+      "availability_reason": "D es diagnóstico sin API. E requiere competencia vigente por perfil, modo/riesgo, fuentes, consentimiento y reserva; configurar no autoriza despacho.",
+      "depends_on": [
+        "business-case"
+      ],
+      "dependency_profile_id": "i42-v2-stakeholders-inputs",
+      "dependency_profile_version": "2.0.0"
+    },
+    {
+      "stage_id": "product-vision",
+      "order": 4,
+      "label": "Product Vision",
+      "relative_path": "docs/00_product/product_vision.md",
+      "profile_id": "product-vision",
+      "advisor_step": "business-analysis",
+      "allowed_modes": [
+        "MANUAL",
+        "IMPORT",
+        "IE_D",
+        "IE_E"
+      ],
+      "semantic_type": "product-vision",
+      "mip_stage": "BUSINESS_ANALYSIS",
+      "mip_artifact_ids": [
+        "mip.artifact.phase02.02"
+      ],
+      "applicability": "REQUIRED",
+      "owner": "Owner",
+      "tranche": "I02",
+      "operative": true,
+      "professional_status": "REQUIRES_EXACT_FAMILY_AUTHORITY_AND_CONSENT",
+      "availability_reason": "D es diagnóstico sin API. E requiere competencia vigente por perfil, modo/riesgo, fuentes, consentimiento y reserva; configurar no autoriza despacho.",
+      "depends_on": [
+        "business-case",
+        "stakeholders"
+      ],
+      "dependency_profile_id": "i42-v2-product-vision-inputs",
+      "dependency_profile_version": "2.0.0"
+    },
+    {
+      "stage_id": "scope",
+      "order": 5,
+      "label": "MVP Scope",
+      "relative_path": "docs/00_product/mvp_scope.md",
+      "profile_id": "mvp-scope",
+      "advisor_step": "business-analysis",
+      "allowed_modes": [
+        "MANUAL",
+        "IMPORT",
+        "IE_D",
+        "IE_E"
+      ],
+      "semantic_type": "mvp-scope",
+      "mip_stage": "BUSINESS_ANALYSIS",
+      "mip_artifact_ids": [
+        "mip.artifact.phase02.03"
+      ],
+      "applicability": "REQUIRED",
+      "owner": "Owner",
+      "tranche": "I02",
+      "operative": true,
+      "professional_status": "REQUIRES_EXACT_FAMILY_AUTHORITY_AND_CONSENT",
+      "availability_reason": "D es diagnóstico sin API. E requiere competencia vigente por perfil, modo/riesgo, fuentes, consentimiento y reserva; configurar no autoriza despacho.",
+      "depends_on": [
+        "product-vision"
+      ],
+      "dependency_profile_id": "i42-v2-mvp-scope-inputs",
+      "dependency_profile_version": "2.0.0"
+    },
+    {
+      "stage_id": "requirements",
+      "order": 6,
+      "label": "Requirements",
+      "relative_path": "docs/01_requirements/requirements_specification.md",
+      "profile_id": "requirements-specification",
+      "advisor_step": "requirements",
+      "allowed_modes": [
+        "LOCAL_MODEL",
+        "MANUAL",
+        "IMPORT",
+        "DEVPL_MOCK"
+      ],
+      "semantic_type": "requirements-specification",
+      "mip_stage": "REQUIREMENTS",
+      "mip_artifact_ids": [
+        "mip.artifact.phase04.01"
+      ],
+      "applicability": "REQUIRED",
+      "owner": "Owner",
+      "tranche": "I03",
+      "operative": true,
+      "professional_status": "PLANNED_I03",
+      "availability_reason": "Capacidad histórica conservada; extensión profesional pendiente de acto I03.",
+      "depends_on": [
+        "product-vision",
+        "scope",
+        "stakeholders"
+      ]
+    },
+    {
+      "stage_id": "domain-rules",
+      "label": "Domain Rules",
+      "relative_path": "docs/01_requirements/domain_rules.md",
+      "profile_id": "domain-rules",
+      "advisor_step": "requirements",
+      "allowed_modes": [],
+      "order": 7,
+      "semantic_type": "domain-rules",
+      "mip_stage": "REQUIREMENTS",
+      "mip_artifact_ids": [],
+      "applicability": "REQUIRED",
+      "owner": "Owner",
+      "tranche": "I03",
+      "operative": false,
+      "professional_status": "PLANNED_I03",
+      "availability_reason": "Previsto: contrato operativo y autorización I03 pendientes.",
+      "depends_on": [
+        "requirements"
+      ]
+    },
+    {
+      "stage_id": "risk-register",
+      "label": "Risk Register",
+      "relative_path": "docs/03_security/risk_register.md",
+      "profile_id": "risk-register",
+      "advisor_step": "requirements",
+      "allowed_modes": [],
+      "order": 8,
+      "semantic_type": "risk-register",
+      "mip_stage": "RISK_ANALYSIS",
+      "mip_artifact_ids": [
+        "mip.artifact.phase05.01"
+      ],
+      "applicability": "REQUIRED",
+      "owner": "Owner",
+      "tranche": "I03",
+      "operative": false,
+      "professional_status": "PLANNED_I03",
+      "availability_reason": "Previsto: contrato operativo y autorización I03 pendientes.",
+      "depends_on": [
+        "requirements"
+      ]
+    },
+    {
+      "stage_id": "acceptance-scenarios",
+      "label": "Acceptance Scenarios",
+      "relative_path": "docs/03_acceptance/acceptance_scenarios.md",
+      "profile_id": "acceptance-scenarios",
+      "advisor_step": "requirements",
+      "allowed_modes": [],
+      "order": 9,
+      "semantic_type": "acceptance-scenarios",
+      "mip_stage": "REQUIREMENTS",
+      "mip_artifact_ids": [],
+      "applicability": "REQUIRED",
+      "owner": "Owner",
+      "tranche": "I03",
+      "operative": false,
+      "professional_status": "PLANNED_I03",
+      "availability_reason": "Previsto: contrato operativo y autorización I03 pendientes.",
+      "depends_on": [
+        "requirements"
+      ]
+    },
+    {
+      "stage_id": "architecture",
+      "order": 10,
+      "label": "Architecture",
+      "relative_path": "docs/02_architecture/architecture_document.md",
+      "profile_id": "architecture-document",
+      "advisor_step": "architecture",
+      "allowed_modes": [
+        "LOCAL_MODEL",
+        "DEVPL_MOCK",
+        "MANUAL",
+        "IMPORT"
+      ],
+      "semantic_type": "architecture-document",
+      "mip_stage": "ARCHITECTURE",
+      "mip_artifact_ids": [
+        "mip.artifact.phase06.01"
+      ],
+      "applicability": "REQUIRED",
+      "owner": "Owner",
+      "tranche": "I04",
+      "operative": true,
+      "professional_status": "PLANNED_I04",
+      "availability_reason": "Capacidad histórica conservada; extensión profesional pendiente de acto I04.",
+      "depends_on": [
+        "product-vision",
+        "scope",
+        "requirements"
+      ]
+    },
+    {
+      "stage_id": "technology-options",
+      "label": "Technology Options",
+      "relative_path": "docs/02_architecture/technology_options.md",
+      "profile_id": "technology-options",
+      "advisor_step": "architecture",
+      "allowed_modes": [],
+      "order": 11,
+      "semantic_type": "technology-options",
+      "mip_stage": "ARCHITECTURE",
+      "mip_artifact_ids": [],
+      "applicability": "REQUIRED",
+      "owner": "Owner",
+      "tranche": "I04",
+      "operative": false,
+      "professional_status": "PLANNED_I04",
+      "availability_reason": "Previsto: contrato operativo y autorización I04 pendientes.",
+      "depends_on": [
+        "architecture"
+      ]
+    },
+    {
+      "stage_id": "adr-index",
+      "label": "Adr Index",
+      "relative_path": "docs/02_architecture/adr_index.md",
+      "profile_id": "adr-index",
+      "advisor_step": "architecture",
+      "allowed_modes": [],
+      "order": 12,
+      "semantic_type": "adr-index",
+      "mip_stage": "ARCHITECTURE",
+      "mip_artifact_ids": [],
+      "applicability": "REQUIRED",
+      "owner": "Owner",
+      "tranche": "I04",
+      "operative": false,
+      "professional_status": "PLANNED_I04",
+      "availability_reason": "Previsto: contrato operativo y autorización I04 pendientes.",
+      "depends_on": [
+        "architecture"
+      ]
+    },
+    {
+      "stage_id": "security",
+      "order": 13,
+      "label": "Security",
+      "relative_path": "docs/03_security/security_threat_model.md",
+      "profile_id": "security-threat-model",
+      "advisor_step": "security-plan",
+      "allowed_modes": [
+        "DEVPL_MOCK",
+        "MANUAL",
+        "IMPORT"
+      ],
+      "semantic_type": "security-threat-model",
+      "mip_stage": "SECURITY_PLAN",
+      "mip_artifact_ids": [],
+      "applicability": "REQUIRED",
+      "owner": "Owner",
+      "tranche": "HISTORICAL",
+      "operative": true,
+      "professional_status": "HISTORICAL",
+      "availability_reason": "Capacidad histórica conservada; extensión profesional pendiente de acto HISTORICAL.",
+      "depends_on": [
+        "architecture"
+      ]
+    },
+    {
+      "stage_id": "test-strategy",
+      "order": 14,
+      "label": "Test Strategy",
+      "relative_path": "docs/04_quality/test_strategy.md",
+      "profile_id": "test-strategy",
+      "advisor_step": "test-plan",
+      "allowed_modes": [
+        "DEVPL_MOCK",
+        "MANUAL",
+        "IMPORT"
+      ],
+      "semantic_type": "test-strategy",
+      "mip_stage": "TEST_PLAN",
+      "mip_artifact_ids": [],
+      "applicability": "REQUIRED",
+      "owner": "Owner",
+      "tranche": "HISTORICAL",
+      "operative": true,
+      "professional_status": "HISTORICAL",
+      "availability_reason": "Capacidad histórica conservada; extensión profesional pendiente de acto HISTORICAL.",
+      "depends_on": [
+        "security"
+      ]
+    },
+    {
+      "stage_id": "traceability",
+      "order": 15,
+      "label": "Traceability",
+      "relative_path": "docs/01_requirements/traceability_matrix.md",
+      "profile_id": "traceability-matrix",
+      "advisor_step": "test-plan",
+      "allowed_modes": [
+        "DEVPL_MOCK",
+        "MANUAL",
+        "IMPORT"
+      ],
+      "semantic_type": "traceability-matrix",
+      "mip_stage": "REQUIREMENTS",
+      "mip_artifact_ids": [],
+      "applicability": "REQUIRED",
+      "owner": "Owner",
+      "tranche": "HISTORICAL",
+      "operative": true,
+      "professional_status": "HISTORICAL",
+      "availability_reason": "Capacidad histórica conservada; extensión profesional pendiente de acto HISTORICAL.",
+      "depends_on": [
+        "requirements",
+        "architecture",
+        "security",
+        "test-strategy"
+      ]
+    }
+  ]
+}

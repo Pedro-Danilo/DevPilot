@@ -49,19 +49,28 @@ function appendNextAction(host: HTMLElement, action: GuidedSdlcNextAction): void
   host.append(wrap);
 }
 
-export function renderShellProjectContext(tokenProvider: () => string): HTMLElement {
+// Event is confined to the active app shell; it grants no authority.
+export const PROJECT_CONTEXT_CHANGED = 'devpilot:project-context-changed';
+
+export function renderShellProjectContext(tokenProvider: () => string): {element: HTMLElement; refresh: () => void} {
   const section = document.createElement('section');
   section.className = 'shell-project-context';
   section.setAttribute('aria-label', 'Contexto persistente del proyecto');
   section.setAttribute('aria-live', 'polite');
   section.dataset.authority = 'server-side-guided-sdlc-status';
   section.dataset.browserStorageAuthority = 'false';
-  const loading = document.createElement('span'); loading.textContent = 'Cargando contexto autoritativo del proyecto…';
-  section.append(loading);
-
-  void (async () => {
+  let requestSequence = 0;
+  async function refreshFromServer(): Promise<void> {
+    const sequence = ++requestSequence;
+    // Do not present the previous workspace/stage as current while re-reading.
+    const loading = document.createElement('span'); loading.textContent = 'Cargando contexto autoritativo del proyecto…';
+    section.replaceChildren(loading);
+    section.dataset.authorityState = 'loading';
+    delete section.dataset.blockersTotal;
     const api = new DevPilotApiClient({ token: tokenProvider() });
     const [statusResult, recoveryResult] = await Promise.allSettled([api.projectStatus(), api.recoveryStatus()]);
+    // A slower response from the previous read must not replace a newer one.
+    if (sequence !== requestSequence) return;
     if (statusResult.status !== 'fulfilled' || statusResult.value.ok !== true || !safeProjectStatus(statusResult.value.data)) {
       renderUnavailable(section, 'DevPilot no inventa estado desde el navegador. Revisa Project Status o recovery.');
       return;
@@ -89,6 +98,8 @@ export function renderShellProjectContext(tokenProvider: () => string): HTMLElem
     const summary = document.createElement('summary'); summary.textContent = 'Authority diagnostics';
     const p = document.createElement('p'); p.textContent = `source=guided-sdlc/status · read_only=${String(data.read_only)} · actor_neutral=${String(data.actor_neutral)} · network_used=${String(data.network_used)} · external_api_used=${String(data.external_api_used)}`;
     expert.append(summary, p); section.append(expert);
-  })();
-  return section;
+  }
+  const refresh = () => { void refreshFromServer(); };
+  refresh();
+  return {element: section, refresh};
 }

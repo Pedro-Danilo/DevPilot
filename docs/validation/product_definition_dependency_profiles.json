@@ -165,5 +165,241 @@
       "grounding_step_id": null,
       "grounding_required": false
     }
+  ],
+  "variants": [
+    {
+      "profile_id": "i42-v2-discovery-inputs",
+      "artifact_type": "discovery",
+      "profile_version": "2.0.0",
+      "required_upstream": [
+        {
+          "artifact_type": "project-context",
+          "min_authority_rank": 80,
+          "required_lifecycle": "FROZEN",
+          "max_age_days": null,
+          "namespace": "project",
+          "allow_unknown_freshness": true
+        },
+        {
+          "artifact_type": "business-need",
+          "min_authority_rank": 80,
+          "required_lifecycle": "FROZEN",
+          "max_age_days": null,
+          "namespace": "project",
+          "allow_unknown_freshness": true
+        },
+        {
+          "artifact_type": "owner-constraints",
+          "min_authority_rank": 80,
+          "required_lifecycle": "FROZEN",
+          "max_age_days": null,
+          "namespace": "project",
+          "allow_unknown_freshness": true
+        }
+      ],
+      "optional_supporting": [],
+      "decision_register_types": [],
+      "policy_refs": [
+        "MP_V2_ARTIFACT_DEPENDENCY_PROFILE_STANDARD_v1_0_0_APPROVED.md",
+        "ADR-IE-I42-CATALOG-COMPAT",
+        "DEC-IE-I42-B-DIRECTO-20261211"
+      ],
+      "allowed_namespaces": [
+        "project"
+      ],
+      "excluded_sources": [
+        "outputs/*",
+        "*draft*"
+      ],
+      "max_context_tokens": 16384,
+      "grounding_step_id": null,
+      "grounding_required": false
+    },
+    {
+      "profile_id": "i42-v2-business-case-inputs",
+      "artifact_type": "business-case",
+      "profile_version": "2.0.0",
+      "required_upstream": [
+        {
+          "artifact_type": "discovery",
+          "min_authority_rank": 100,
+          "required_lifecycle": "FROZEN",
+          "max_age_days": null,
+          "namespace": "project",
+          "allow_unknown_freshness": true
+        },
+        {
+          "artifact_type": "project-context",
+          "min_authority_rank": 80,
+          "required_lifecycle": "FROZEN",
+          "max_age_days": null,
+          "namespace": "project",
+          "allow_unknown_freshness": true
+        },
+        {
+          "artifact_type": "owner-constraints",
+          "min_authority_rank": 80,
+          "required_lifecycle": "FROZEN",
+          "max_age_days": null,
+          "namespace": "project",
+          "allow_unknown_freshness": true
+        }
+      ],
+      "optional_supporting": [],
+      "decision_register_types": [],
+      "policy_refs": [
+        "MP_V2_ARTIFACT_DEPENDENCY_PROFILE_STANDARD_v1_0_0_APPROVED.md",
+        "ADR-IE-I42-CATALOG-COMPAT",
+        "DEC-IE-I42-B-DIRECTO-20261211"
+      ],
+      "allowed_namespaces": [
+        "project"
+      ],
+      "excluded_sources": [
+        "outputs/*",
+        "*draft*"
+      ],
+      "max_context_tokens": 16384,
+      "grounding_step_id": null,
+      "grounding_required": false
+    },
+    {
+      "profile_id": "i42-v2-stakeholders-inputs",
+      "artifact_type": "stakeholders",
+      "profile_version": "2.0.0",
+      "required_upstream": [
+        {
+          "artifact_type": "business-case",
+          "min_authority_rank": 100,
+          "required_lifecycle": "FROZEN",
+          "max_age_days": null,
+          "namespace": "project",
+          "allow_unknown_freshness": true
+        },
+        {
+          "artifact_type": "project-context",
+          "min_authority_rank": 80,
+          "required_lifecycle": "FROZEN",
+          "max_age_days": null,
+          "namespace": "project",
+          "allow_unknown_freshness": true
+        }
+      ],
+      "optional_supporting": [],
+      "decision_register_types": [],
+      "policy_refs": [
+        "MP_V2_ARTIFACT_DEPENDENCY_PROFILE_STANDARD_v1_0_0_APPROVED.md",
+        "ADR-IE-I42-CATALOG-COMPAT",
+        "DEC-IE-I42-B-DIRECTO-20261211"
+      ],
+      "allowed_namespaces": [
+        "project"
+      ],
+      "excluded_sources": [
+        "outputs/*",
+        "*draft*"
+      ],
+      "max_context_tokens": 16384,
+      "grounding_step_id": null,
+      "grounding_required": false
+    },
+    {
+      "profile_id": "i42-v2-product-vision-inputs",
+      "artifact_type": "product-vision",
+      "profile_version": "2.0.0",
+      "required_upstream": [
+        {
+          "artifact_type": "business-case",
+          "min_authority_rank": 100,
+          "required_lifecycle": "FROZEN",
+          "max_age_days": null,
+          "namespace": "project",
+          "allow_unknown_freshness": true
+        },
+        {
+          "artifact_type": "stakeholders",
+          "min_authority_rank": 100,
+          "required_lifecycle": "FROZEN",
+          "max_age_days": null,
+          "namespace": "project",
+          "allow_unknown_freshness": true
+        },
+        {
+          "artifact_type": "owner-constraints",
+          "min_authority_rank": 80,
+          "required_lifecycle": "FROZEN",
+          "max_age_days": null,
+          "namespace": "project",
+          "allow_unknown_freshness": true
+        }
+      ],
+      "optional_supporting": [],
+      "decision_register_types": [],
+      "policy_refs": [
+        "MP_V2_ARTIFACT_DEPENDENCY_PROFILE_STANDARD_v1_0_0_APPROVED.md",
+        "ADR-IE-I42-CATALOG-COMPAT",
+        "DEC-IE-I42-B-DIRECTO-20261211"
+      ],
+      "allowed_namespaces": [
+        "project"
+      ],
+      "excluded_sources": [
+        "outputs/*",
+        "*draft*"
+      ],
+      "max_context_tokens": 16384,
+      "grounding_step_id": null,
+      "grounding_required": false
+    },
+    {
+      "profile_id": "i42-v2-mvp-scope-inputs",
+      "artifact_type": "mvp-scope",
+      "profile_version": "2.0.0",
+      "required_upstream": [
+        {
+          "artifact_type": "product-vision",
+          "min_authority_rank": 100,
+          "required_lifecycle": "FROZEN",
+          "max_age_days": null,
+          "namespace": "project",
+          "allow_unknown_freshness": true
+        },
+        {
+          "artifact_type": "owner-decision-register",
+          "min_authority_rank": 80,
+          "required_lifecycle": "FROZEN",
+          "max_age_days": null,
+          "namespace": "project",
+          "allow_unknown_freshness": true
+        },
+        {
+          "artifact_type": "owner-constraints",
+          "min_authority_rank": 80,
+          "required_lifecycle": "FROZEN",
+          "max_age_days": null,
+          "namespace": "project",
+          "allow_unknown_freshness": true
+        }
+      ],
+      "optional_supporting": [],
+      "decision_register_types": [
+        "owner-decision"
+      ],
+      "policy_refs": [
+        "MP_V2_ARTIFACT_DEPENDENCY_PROFILE_STANDARD_v1_0_0_APPROVED.md",
+        "ADR-IE-I42-CATALOG-COMPAT",
+        "DEC-IE-I42-B-DIRECTO-20261211"
+      ],
+      "allowed_namespaces": [
+        "project"
+      ],
+      "excluded_sources": [
+        "outputs/*",
+        "*draft*"
+      ],
+      "max_context_tokens": 16384,
+      "grounding_step_id": null,
+      "grounding_required": false
+    }
   ]
 }

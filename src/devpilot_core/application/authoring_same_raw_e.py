@@ -32,10 +32,10 @@ def current_result(original,binding,ctx):
 def decision(root,a,binding,ctx,original,*,allow_expired=False):
     from . import authoring_runtime_e as legacy
     registry=strict_json(legacy.read(root/REGISTRY,65536))
-    entries=[r for r in registry.get('same_raw_evaluations',[]) if r['workspace_id']==a['workspace_id']]
+    entries=[r for r in registry.get('same_raw_evaluations',[]) if r['workspace_id']==a['workspace_id'] and (r.get('artifact_key')==a.get('artifact_key'))]
     require(len(entries)==1,'E_SAME_RAW_DECISION_ABSENT')
     entry=entries[0];d=_pinned(root,entry['decision_ref'],entry['decision_sha256'])
-    require(d['status']=='LIMITED_OWNER_DECISION_REQUIRES_RUNTIME_MATERIALIZATION' and d['workspace_id']==a['workspace_id'] and d['artifact_type']=='product-vision' and a['mode']==engine.SINGLE and a['strategy']=='A0','E_SAME_RAW_SCOPE')
+    require(d['status']=='LIMITED_OWNER_DECISION_REQUIRES_RUNTIME_MATERIALIZATION' and d['workspace_id']==a['workspace_id'] and d['artifact_type']==(a['artifact_key']['semantic_type'] if a.get('artifact_key') else 'product-vision') and d.get('artifact_key')==a.get('artifact_key') and a['mode']==engine.SINGLE and a['strategy']=='A0','E_SAME_RAW_SCOPE')
     require(d['original_binding']==binding and d['cycle']==original['cycle'] and d['original_result_canonical_sha256']==digest(original) and d['raw_sha256']==sha(original['raw'].encode()) and not original.get('child'),'E_SAME_RAW_IDENTITY_DRIFT')
     require(d['original_context_sha256']==sha(ctx.common) and d['source_snapshot_sha256']==digest(a['source_snapshot']) and d['parent_material_decision_sha256']==a['limited_authority_sha256'] and d['original_q2_packet_sha256']==original['q2']['packet_sha256'],'E_SAME_RAW_CONTEXT_DRIFT')
     require(d['expires_at']==a['expires_at'] and (allow_expired or time.time()<d['expires_at']),'E_SAME_RAW_EXPIRED')
@@ -59,7 +59,7 @@ def preview(root,a,binding,ctx,auth,ledger,original):
         state=rows[0]['status'] if rows else 'NOT_RESERVED'
         if state in ('INTENT','UNCERTAIN','BOUNDED'):
             return {'allowed':False,'status':state,'reason':'Recepción incierta. Conserva la retención y usa Recovery; no hay retry.'}
-        if result_path(root/'outputs/authoring_e'/a['workspace_id']/'result.json').exists():
+        if result_path(__import__('devpilot_core.application.authoring_workspace_e',fromlist=['paths']).paths(root,a['workspace_id'])[2]).exists():
             return {'allowed':False,'status':'COMPLETE','additional_cost_upper_micro_usd':request.cap(),'original_cost_micro_usd':d['already_settled_micro_usd'],'reason':'Respuesta adicional conservada; no se permite repetirla. Consulta el dictamen y la conciliación si corresponde. Requiere revisión nueva, sin aprobación automática.'}
         replay=state=='SETTLED'
         require(state in ('NOT_RESERVED','RESERVED','SETTLED'),'E_SAME_RAW_NO_RETRY')
@@ -101,7 +101,7 @@ def execute(service,principal,session,body):
         require(not rows or rows[0]['status']=='RESERVED','E_SAME_RAW_NO_RETRY')
         decision(service.root,a,binding,ctx,original) # no extension of expiry
         state=service.pre_code_wizard.status(effective_roles=list(service.rbac.canonical_roles(principal)),workspace_scopes=list(principal.workspace_scopes))
-        require(state.ok and next(r for r in state.data['pre_code']['stages'] if r['stage_id']=='product-vision')['status']=='MISSING','E_SAME_RAW_DRAFT_OCCUPIED')
+        require(state.ok and next(r for r in state.data['pre_code']['stages'] if r['stage_id']==ws.stage_id())['status']=='MISSING','E_SAME_RAW_DRAFT_OCCUPIED')
         check=preview(service.root,a,binding,ctx,auth,ledger,original);require(check['allowed'],check['reason'])
         require(check['request_sha256']==fingerprint,'E_SAME_RAW_REQUEST_DRIFT')
         child=ledger.reserve_same_raw_evaluation(d,proof,fingerprint,request.cap())

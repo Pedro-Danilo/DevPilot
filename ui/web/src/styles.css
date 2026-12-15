@@ -1193,7 +1193,8 @@ button, .primary-nav__links a { min-height: var(--dp-control-min-target); }
 /* DEVPL-GSDLC-05-E — guided pre-code vertical slice */
 .pre-code-wizard { display: grid; gap: 1rem; }
 .pre-code-wizard__intro h2, .pre-code-wizard__summary h3, .pre-code-stage h3 { margin-top: 0; }
-.pre-code-stepper { display: grid; grid-template-columns: repeat(auto-fit,minmax(12rem,1fr)); gap: .6rem; padding: 0; list-style: none; }
+.pre-code-stepper { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,12rem),1fr)); gap: .45rem; padding: 0; list-style: none; }
+.pre-code-stepper li[data-operative='false'] { border-style: dashed; }
 .pre-code-stepper li { border: 1px solid var(--border-color,#d6dbe5); border-radius: .6rem; padding: .7rem; background: #fff; }
 .pre-code-stepper li[data-status='FROZEN'] { font-weight: 700; }
 .pre-code-stepper li[data-current='true'] { outline: 3px solid rgba(35,93,185,.22); }
@@ -1856,3 +1857,10 @@ button, .primary-nav__links a { min-height: var(--dp-control-min-target); }
 .app-shell:has([data-d-vertical="true"]) .primary-nav.primary-nav--grouped { position: static; }
 .app-shell:has(.pre-code-wizard) .primary-nav.primary-nav--grouped { position: static; }
 [data-authoring-d="true"] { overflow-wrap: anywhere; min-width: 0; }
+
+/* Indeterminate activity: no simulated percentage or provider phase. */
+.ae-activity { border:2px solid var(--dp-color-action-primary); padding:var(--dp-space-3); margin-block:var(--dp-space-2); flex:1 1 100%; min-width:0; }
+.ae-activity progress { display:block; width:100%; height:12px; margin-top:var(--dp-space-2); accent-color:var(--dp-color-action-primary); }
+.ae-activity strong { display:block; }
+[data-owner-scope-inline] pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:26rem; overflow:auto; }
+[aria-busy="true"] { cursor:progress; }

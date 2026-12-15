@@ -1,0 +1,25 @@
+{
+  "schema": "IE-I42-REFINEMENT-PILOT-BASIS/1",
+  "decision_id": "DEC-IE-I42-REFINE-PILOT-20261213",
+  "scope": {
+    "workspace_id": "i42-validacion",
+    "semantic_type": "business-case"
+  },
+  "material_refiner_verified": false,
+  "material_reeval_business_case_verified": false,
+  "basis": "Prospective Owner pilot admission. Existing I01 policy already names REFINER and REEVAL_PRIMARY for exact native routes. B/H1 empirical author/evaluator evidence; I01 actual reevaluation; real Discovery two roles; C-REC four-role simulated test. No direct real refiner receipt identified. No claim of role validation or calibration. Qualification remains mandatory before I02 closure. Existing business case scope only; one optional focal refinement if eligible and authorized. No cost or dispatch granted by role registration.",
+  "discovery": {
+    "raw_sha256": "79adcf830297e0bbf199da10206b0526eb9b234748cfa7cdcb621e06becfe14f",
+    "author_request_sha256": "6862aca3dba0e37de51cd2d26134caddcce8ffb382fb65e796be93213e44ee3b",
+    "evaluator_request_sha256": "915bbf8889cd5161067cb46a8ad2686c9939cd1eb0d1202d76e21df2092c1367",
+    "status": "E_OPERATIONAL_PILOT_WITH_FINDINGS",
+    "export_payload_sha256": "b9945feb968722cef5c9a6ab526ac788977ac20153eb584d083faf867b9d97f9"
+  },
+  "source_refs": [
+    ".devpilot/modeling/external_provider_enablement_policy.json",
+    "docs/validation/IE_I42_REBIND_EVIDENCIA.json",
+    "docs/validation/IE_I42_ROLE_BASIS.md",
+    "tests/test_ie_int04_i02_c_recovery.py"
+  ],
+  "qualification_required_even_if_no_refinement": true
+}

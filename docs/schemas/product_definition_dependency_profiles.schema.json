@@ -28,6 +28,14 @@
       "items": {
         "$ref": "#/$defs/profile"
       }
+    },
+    "variants": {
+      "type": "array",
+      "minItems": 5,
+      "maxItems": 5,
+      "items": {
+        "$ref": "#/$defs/profile"
+      }
     }
   },
   "$defs": {

@@ -58,6 +58,8 @@ def _security_json_response(request: Request, payload: dict[str, Any], status_co
     generic `Failed to fetch` network error.
     """
 
+    from .operational_diagnostics import summarize
+    summarize(request,payload)
     headers = dict(SECURITY_HEADERS)
     config: ApiSecurityConfig = request.app.state.api_security
     origin = request.headers.get("origin")
@@ -324,6 +326,12 @@ def create_app(
             async with context_lock:
                 active_context_requests-=1
                 if activation:context_transition=False
+
+    # Outermost: include rejected/expired sessions and pre-router guards.
+    from .operational_diagnostics import observe
+    @app.middleware('http')
+    async def operational_observation(request: Request,call_next):
+        return await observe(resolved_root,request,call_next)
 
     app.include_router(auth.router)
     app.include_router(status.router)

@@ -133,13 +133,13 @@ def preflight_routes(root,a,ctx,auth,*,include_report=False):
     limited=None
     if a.get('schema') in ('IE-E-WORKSPACE/1','IE-E-WORKSPACE/2'):
         from devpilot_core.modeling.authoring_role_binding import mode_policy
-        effective=mode_policy(root,auth.workspace,a['mode'],strict_json(read(root/POLICY))['authoring_e_staging'])
+        effective=mode_policy(root,auth.workspace,a['mode'],strict_json(read(root/POLICY))['authoring_e_staging'],binding=a)
         require(effective['allowed'],'E_REINFORCED_REVIEW_REQUIRED' if effective.get('prospective_amendment') else 'E_Q2_MODE_REQUIRED_DUAL_NO_DOWNGRADE')
         require(effective.get('execution_authorized',False),effective.get('authority_error') or 'E_MATERIAL_AUTHORITY_NOT_PRESENT')
         from devpilot_core.modeling.limited_single_authority import enforce_limited_scope
         limited=enforce_limited_scope(root,a,ctx,auth,effective)
     roles=dict(auth.role_providers)
-    author,caps=engine.plan(ctx,strategy=a['strategy'],refinement=a['refinement'],author_provider=roles['AUTHOR'],evaluator_provider=roles['EVALUATOR_PRIMARY'],mode=a.get('mode',engine.SINGLE),secondary_provider=roles.get('EVALUATOR_SECONDARY'),refiner_provider=roles.get('REFINER'))
+    author,caps=engine.plan(ctx,root=Path(a['root']),strategy=a['strategy'],refinement=a['refinement'],author_provider=roles['AUTHOR'],evaluator_provider=roles['EVALUATOR_PRIMARY'],mode=a.get('mode',engine.SINGLE),secondary_provider=roles.get('EVALUATOR_SECONDARY'),refiner_provider=roles.get('REFINER'),phased=bool(a.get('phase_reservation_contract')))
     require(sum(caps.values())<=a['cap_micro_usd'],'E_INSUFFICIENT_CYCLE_BUDGET')
     if limited:require(sum(caps.values())<=limited['max_micro_usd'],'E_SINGLE_COST_CAP_EXCEEDED')
     from devpilot_core.modeling.authoring_token_scope import token_plan,ERoutePreflightDenied
@@ -147,15 +147,21 @@ def preflight_routes(root,a,ctx,auth,*,include_report=False):
     except (ValueError,OSError,KeyError) as exc:
         report={'roles':[{'role':r,'allowed':False,'stage':'technical-authority','reason':str(exc) if str(exc).startswith('E_') else 'E_TOKEN_SCOPE_INVALID'} for r,_ in auth.role_providers]}
         raise ERoutePreflightDenied(report) from None
+    phased=bool(a.get('phase_reservation_contract'))
+    if phased:require(budget_plan and limited,'E_PHASE_GRANT_INVALID')
+    if budget_plan and (phased or a.get('artifact_key',{}).get('semantic_type') in ('product-vision','mvp-scope')):
+        from devpilot_core.modeling.authoring_token_scope import check_successor_q2_capacity
+        check_successor_q2_capacity(ctx,tuple((role,name) for role,name in auth.role_providers if not phased or role=='EVALUATOR_PRIMARY'),budget_plan)
     provider=ExternalProviderEnablementService(root);rows=[]
     for role,name in auth.role_providers:
         future=role!='AUTHOR'
         probe=author if not future else ERequest(role,name,'Preflight envelope only','No network',engine.REFINE_CAP if role=='REFINER' else engine.EVAL_CAP,auth.source_set_sha256)
+        incoming=budget_plan['roles'][role]['input_upper'] if budget_plan and future else MAX_INPUT if future else author.upper()
         try:
             secret=os.environ.get(MODELS[name][3],'')
             require(bool(secret) and not any(c.isspace() for c in secret),'E_CREDENTIAL_UNAVAILABLE')
-            route=provider.authorize_authoring_e_staging(request=probe,authorization=auth,binding=a,token_plan=budget_plan,envelope_input_upper=MAX_INPUT if future else None)
-            rows.append({'role':role,'allowed':True,'stage':'complete','reason':'all-route-guards-pass','access_route_id':route['access_route_id'],'input_upper':MAX_INPUT if future else author.upper(),'output_upper':probe.output_cap,'cost_reserve_micro_usd':caps[role]})
+            route=provider.authorize_authoring_e_staging(request=probe,authorization=auth,binding=a,token_plan=(budget_plan|{'probe':True}) if phased else budget_plan,envelope_input_upper=incoming if future else None)
+            rows.append({'role':role,'allowed':True,'stage':'complete','reason':'all-route-guards-pass','access_route_id':route['access_route_id'],'input_upper':incoming,'output_upper':probe.output_cap,'cost_reserve_micro_usd':caps[role]})
         except ERoutePreflightDenied as exc:rows.extend(exc.report['roles'])
         except (ValueError,OSError,KeyError) as exc:rows.append({'role':role,'allowed':False,'stage':'preflight','reason':str(exc) if str(exc).startswith('E_') else 'E_PREFLIGHT_INVALID'})
     report={'schema':'IE-E-ROUTE-PREFLIGHT/1','roles':rows,'all_stages_compatible':all(r['allowed'] for r in rows),'cycle_cost_reserve_micro_usd':sum(caps.values()),'token_plan':budget_plan,'network_calls':0}
@@ -171,7 +177,7 @@ class LiveDispatch:
         from devpilot_core.modeling.limited_single_authority import enforce_limited_scope
         a,_,ctx,actual=workspace_prepare(self.service,self.principal,self.session)
         require(auth==actual,'E_LIVE_BINDING_DRIFT')
-        effective=mode_policy(self.service.root,auth.workspace,a['mode'],strict_json(read(self.service.root/POLICY))['authoring_e_staging'])
+        effective=mode_policy(self.service.root,auth.workspace,a['mode'],strict_json(read(self.service.root/POLICY))['authoring_e_staging'],binding=a)
         require(effective['allowed'] and effective['execution_authorized'],effective.get('authority_error') or 'E_MATERIAL_AUTHORITY_NOT_PRESENT')
         grant=enforce_limited_scope(self.service.root,a,ctx,actual,effective)
         _,plan,_=preflight_routes(self.service.root,a,ctx,actual,include_report=True)
@@ -208,7 +214,7 @@ def recovery_ready(root,h,result,ledger):
 def project(service,principal,session):
     base=engine.readiness_projection()
     try:
-        a,h,ctx,auth=prepare(service,principal,session,allow_expired=True);_,caps=engine.plan(ctx,strategy=a['strategy'],refinement=a['refinement'])
+        a,h,ctx,auth=prepare(service,principal,session,allow_expired=True);_,caps=engine.plan(ctx,root=Path(a['root']),strategy=a['strategy'],refinement=a['refinement'])
         db,path=private_paths(service.root);result=_load_result(path,h);budget=None
         if db.exists():budget=DurableAuthoringBudget(db,workspace=WORKSPACE,cap=a['cap_micro_usd']).view()
         spent_or_held=budget['held_or_settled_micro_usd'] if budget else 0;rows=budget['attempts'] if budget else []

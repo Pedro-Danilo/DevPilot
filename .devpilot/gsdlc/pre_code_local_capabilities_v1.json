@@ -1,0 +1,13 @@
+{
+  "schema": "IE-PRECODE-LOCAL-CAPABILITY/1",
+  "version": "1.0.0",
+  "catalog_version": "2.0.0",
+  "catalog_lf_sha256": "a61e9fffb0e0b1a9e69a919af52b3583eba64c4f2bd7117c1f5b6f3ef09e5a56",
+  "stages": [
+    "discovery",
+    "business-case",
+    "stakeholders",
+    "product-vision",
+    "scope"
+  ]
+}

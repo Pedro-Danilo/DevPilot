@@ -224,6 +224,8 @@ class AuthoringAuthorityReader:
                  staging_intake: StagingIntakeD | None = None, runtime_registry_sha256: str | None = None, runtime_workspace_root: Path | None = None):
         require(enabled is True, "AUTHORING_FLAG_OFF")
         self.root = Path(root).resolve()
+        from devpilot_core.application.pre_code_catalog import PreCodeCatalog
+        self._pre_code_catalogs=PreCodeCatalog(self.root)
         self.pins = dict(authority_pins)
         self.staging_intake = staging_intake
         self.runtime_registry_sha256 = runtime_registry_sha256
@@ -344,6 +346,8 @@ class AuthoringAuthorityReader:
             matches = [a for a in state.artifacts if a.get("artifact_id") == r.source_id]
             require(len(matches) == 1 and matches[0].get("lifecycle") == "FROZEN", "SOURCE_AUTHORITY_BLOCK")
             a = matches[0]; loc = a.get("source_ref")
+            from devpilot_core.application.pre_code_authority import validate_catalog_frozen_source
+            validate_catalog_frozen_source(self.root, workspace_id, a.get('artifact_type', r.source_id), binding.root, catalogs=self._pre_code_catalogs)
             require(isinstance(loc, str) and loc and "\\" not in loc and ":" not in loc,
                     "SOURCE_SCOPE_BLOCK")
             posix = PurePosixPath(loc)

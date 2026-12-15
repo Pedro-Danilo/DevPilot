@@ -31,6 +31,9 @@ def sanitized_log(stream, path):
                 try:line=guard.redact(line).value
                 except Exception:line='[service diagnostic omitted: sanitizer unavailable]\n'
                 log.write(line);log.flush()
+                if line.startswith('DEVPILOT_OP '):
+                    try: print(line.rstrip('\r\n'),flush=True)
+                    except (OSError,UnicodeError): pass  # retain sanitized file even if console cannot display
         finally:stream.close()
 
 def validate(roots):

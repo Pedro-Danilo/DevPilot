@@ -168,8 +168,8 @@ interface RequestPolicy {
 }
 
 export class DevPilotApiClient {
-  async authoringOperation(action:string,operation:Record<string,unknown>={},binding=''):Promise<DevPilotApplicationResponse> {
-    return this.post('/guided-sdlc/pre-code/stages/product-vision/draft',{mode:'IE_E',content:'',e_action:action,e_operation:operation,e_binding:binding},action==='reevaluate_same_raw'?{timeoutMs:1300000}:{});
+  async authoringOperation(action:string,operation:Record<string,unknown>={},binding='',stageId='product-vision'):Promise<DevPilotApplicationResponse> {
+    return this.post(`/guided-sdlc/pre-code/stages/${encodeURIComponent(stageId)}/draft`,{mode:'IE_E',content:'',e_action:action,e_operation:operation,e_binding:binding},action==='reevaluate_same_raw'?{timeoutMs:1300000}:{});
   }
   async registeredWorkspaces(): Promise<{ok:boolean;data:{epoch:number;active_workspace_id?:string;workspaces:{workspace_id:string;name:string}[]}}> {
     return this.get('/project-entry/workspaces');
@@ -549,7 +549,7 @@ export class DevPilotApiClient {
     });
   }
 
-  async externalCatalogue():Promise<DevPilotApplicationResponse<{revision:number;bundle:Record<string,unknown>;configuration_options:Record<string,unknown>}>>{
+  async externalCatalogue():Promise<DevPilotApplicationResponse<{revision:number;bundle:Record<string,unknown>;configuration_options:Record<string,unknown>;technical_routes:{id:string;model_id:string;provider_id:string;canonical_model_id:string;model_version?:string|null}[];workspace_id?:string|null;authority_plan?:Record<string,unknown>|null;authority_plan_sha256?:string|null}>>{
     return this.get('/settings/model-gateway/external-catalogue',{timeoutMs:PROVIDER_SETTINGS_READ_TIMEOUT_MS});
   }
   async registerExternalCatalogue(payload:Record<string,unknown>):Promise<DevPilotApplicationResponse<Record<string,unknown>>>{
@@ -1140,9 +1140,10 @@ export class DevPilotApiClient {
     let attempt = 0;
     while (true) {
       try {
+        const governedE = init.method==='POST' && /^\/guided-sdlc\/pre-code\/stages\/[^/]+\/draft$/.test(path) && typeof init.body==='string' && /"mode"\s*:\s*"IE_E"/.test(init.body);
         const localLongDraft = init.method === 'POST' && /^\/guided-sdlc\/pre-code\/stages\/(?:scope|requirements)\/draft$/.test(path);
         const localTechnology = init.method === 'POST' && path === '/guided-sdlc/pre-code/technology-action' && policy.timeoutMs === 450000;
-        return await this.requestOnce<TData>(path, init, normalizeTimeout(policy.timeoutMs ?? this.requestTimeoutMs, (path.includes('/guided-sdlc/pre-code/stages/product-vision/draft') && typeof init.body === 'string' && /"mode"\s*:\s*"IE_E"/.test(init.body)) ? 1300000 : localLongDraft ? 560000 : localTechnology ? 450000 : MAX_REQUEST_TIMEOUT_MS), attempt + 1);
+        return await this.requestOnce<TData>(path, init, normalizeTimeout(policy.timeoutMs ?? this.requestTimeoutMs, governedE ? 1300000 : localLongDraft ? 560000 : localTechnology ? 450000 : MAX_REQUEST_TIMEOUT_MS), attempt + 1);
       } catch (error) {
         if (!isTransientNetworkError(error) || attempt >= retryDelays.length) throw error;
         await sleep(retryDelays[attempt]);
@@ -1172,11 +1173,11 @@ export class DevPilotApiClient {
     } catch (error) {
       if (error instanceof Error && error.name === 'AbortError') {
         const ieD = path === '/guided-sdlc/pre-code/stages/product-vision/draft' && typeof init.body === 'string' && init.body.includes('"mode":"IE_D"');
-        const ieE = path === '/guided-sdlc/pre-code/stages/product-vision/draft' && typeof init.body === 'string' && init.body.includes('"mode":"IE_E"');
+        const ieE = /^\/guided-sdlc\/pre-code\/stages\/[^/]+\/draft$/.test(path) && typeof init.body === 'string' && /"mode"\s*:\s*"IE_E"/.test(init.body);
         const uncertainDraft = ieD || ieE || /^\/guided-sdlc\/pre-code\/stages\/architecture\/draft$/.test(path);
         throw new DevPilotApiError(
           uncertainDraft
-            ? `${ieE ? "Product Vision E" : ieD ? "Product Vision D" : "Architecture"}: tiempo de espera agotado tras ${timeoutMs} ms; resultado incierto. NO REINTENTES. Detén la validación y conserva los recibos.`
+            ? `${ieE ? "Autoría E" : ieD ? "Product Vision D" : "Architecture"}: tiempo de espera agotado tras ${timeoutMs} ms; resultado incierto. NO REINTENTES. Detén la validación y conserva los recibos.`
             : `Tiempo de espera agotado en ${path} después de ${timeoutMs} ms. Selecciona Reintentar o verifica la API local.`,
           408,
           { state: uncertainDraft ? 'execution_unknown' : 'timeout', timeout_ms: timeoutMs,
@@ -1209,7 +1210,8 @@ export class DevPilotApiClient {
         : response.status === 403
           ? 'Solicitud bloqueada por una política, validación o autorización de DevPilot.'
           : 'Error HTTP de API local.';
-      const detail = backendReason || statusHint;
+      const ref=response.headers.get('X-DevPilot-Operation-Id');
+      const detail = (backendReason || statusHint)+(ref&&/^trace_[a-f0-9]{32}$/.test(ref)?` · Operación ${ref}`:'');
       throw new DevPilotApiError(`DevPilot API respondió HTTP ${response.status} en ${path}. ${detail}`, response.status, payload, path, Math.round(performance.now() - startedAt));
     }
     const durationMs = Math.round(performance.now() - startedAt);

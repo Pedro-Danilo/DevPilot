@@ -92,6 +92,9 @@ class ProjectBootstrapExecutionApplicationService:
             "dependency_mode": "defer-network",
             "remote_git_execution_authorized": False,
         }
+        if parsed.schema_version=='2.0' and parsed.entry_mode.value=='CREATE_NEW':
+            from .pre_code_catalog import PreCodeCatalog
+            scope['pre_code_catalog_selection']=PreCodeCatalog(self.root).pin('2.0.0')
         result = self.approvals.request_authenticated(
             principal=principal,
             session=session,
@@ -233,6 +236,11 @@ class ProjectBootstrapExecutionApplicationService:
                 },
             )
 
+        selection=scope.get('pre_code_catalog_selection')
+        if selection is not None:
+            from .pre_code_catalog import PreCodeCatalog
+            if parsed.schema_version!='2.0' or parsed.entry_mode.value!='CREATE_NEW' or selection!=PreCodeCatalog(self.root).pin('2.0.0'):
+                return self._block('project bootstrap execute','PRE_CODE_CATALOG_APPROVAL_DRIFT','El catálogo aprobado cambió; requiere aprobación del plan actual.')
         policy = PolicyEngine(
             self.root,
             allowed_external_roots=configured_external_workspace_roots(),
@@ -286,6 +294,7 @@ class ProjectBootstrapExecutionApplicationService:
                 role_at_decision=role_at_decision,
                 fault_stage=fault_stage,
                 dependency_mode=dependency_mode,
+                pre_code_catalog_selection=selection,
             )
         )
         data = dict(result.data)

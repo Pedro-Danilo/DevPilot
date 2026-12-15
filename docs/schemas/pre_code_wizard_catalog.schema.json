@@ -1,92 +1,300 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://devpilot.local/schemas/pre_code_wizard_catalog.schema.json",
-  "title": "GSDLC-05-E Pre-code Wizard Catalog",
-  "type": "object",
-  "required": [
-    "schema_id",
-    "status",
-    "version",
-    "profile_id",
-    "stages"
-  ],
-  "properties": {
-    "$schema": {
-      "type": "string"
-    },
-    "schema_id": {
-      "const": "devpilot.gsdlc05e.pre_code_wizard_catalog.v1"
-    },
-    "status": {
-      "const": "implemented-initial"
-    },
-    "version": {
-      "type": "string",
-      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
-    },
-    "profile_id": {
-      "const": "guided-pre-code-manual-v1"
-    },
-    "readiness_semantics": {
-      "type": "string"
-    },
-    "stages": {
-      "type": "array",
-      "minItems": 7,
-      "maxItems": 7,
-      "items": {
-        "type": "object",
-        "required": [
-          "stage_id",
-          "order",
-          "label",
-          "relative_path",
-          "profile_id",
-          "advisor_step",
-          "allowed_modes"
-        ],
-        "properties": {
-          "stage_id": {
-            "type": "string",
-            "pattern": "^[a-z0-9-]+$"
-          },
-          "order": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 7
-          },
-          "label": {
-            "type": "string",
-            "minLength": 1
-          },
-          "relative_path": {
-            "type": "string",
-            "pattern": "^docs/"
-          },
-          "profile_id": {
-            "type": "string",
-            "minLength": 1
-          },
-          "advisor_step": {
-            "type": "string",
-            "minLength": 1
-          },
-          "allowed_modes": {
-            "type": "array",
-            "minItems": 1,
-            "items": {
-              "enum": [
-                "MANUAL",
-                "IMPORT",
-                "DEVPL_MOCK"
-              ]
+  "title": "Versioned Pre-code catalog; explicit legacy and successor contracts",
+  "oneOf": [
+    {
+      "title": "GSDLC-05-E Pre-code Wizard Catalog",
+      "type": "object",
+      "required": [
+        "schema_id",
+        "status",
+        "version",
+        "profile_id",
+        "stages"
+      ],
+      "properties": {
+        "$schema": {
+          "type": "string"
+        },
+        "schema_id": {
+          "const": "devpilot.gsdlc05e.pre_code_wizard_catalog.v1"
+        },
+        "status": {
+          "const": "implemented-initial"
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+        },
+        "profile_id": {
+          "const": "guided-pre-code-manual-v1"
+        },
+        "readiness_semantics": {
+          "type": "string"
+        },
+        "stages": {
+          "type": "array",
+          "minItems": 7,
+          "maxItems": 7,
+          "items": {
+            "type": "object",
+            "required": [
+              "stage_id",
+              "order",
+              "label",
+              "relative_path",
+              "profile_id",
+              "advisor_step",
+              "allowed_modes"
+            ],
+            "properties": {
+              "stage_id": {
+                "type": "string",
+                "pattern": "^[a-z0-9-]+$"
+              },
+              "order": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 7
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1
+              },
+              "relative_path": {
+                "type": "string",
+                "pattern": "^docs/"
+              },
+              "profile_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "advisor_step": {
+                "type": "string",
+                "minLength": 1
+              },
+              "allowed_modes": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "enum": [
+                    "MANUAL",
+                    "IMPORT",
+                    "DEVPL_MOCK",
+                    "LOCAL_MODEL",
+                    "IE_E"
+                  ]
+                },
+                "uniqueItems": true
+              }
             },
-            "uniqueItems": true
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    {
+      "title": "GSDLC-05-E Pre-code Wizard Catalog",
+      "type": "object",
+      "required": [
+        "schema_id",
+        "status",
+        "version",
+        "profile_id",
+        "stages",
+        "authority"
+      ],
+      "properties": {
+        "$schema": {
+          "type": "string"
+        },
+        "schema_id": {
+          "const": "devpilot.gsdlc05e.pre_code_wizard_catalog.v2"
+        },
+        "status": {
+          "const": "engineering-technical-rollout-new-projects"
+        },
+        "version": {
+          "const": "2.0.0"
+        },
+        "profile_id": {
+          "const": "guided-pre-code-profile-v2"
+        },
+        "readiness_semantics": {
+          "type": "string"
+        },
+        "stages": {
+          "type": "array",
+          "minItems": 15,
+          "maxItems": 15,
+          "items": {
+            "type": "object",
+            "required": [
+              "stage_id",
+              "order",
+              "label",
+              "relative_path",
+              "profile_id",
+              "advisor_step",
+              "allowed_modes",
+              "semantic_type",
+              "mip_stage",
+              "mip_artifact_ids",
+              "operative",
+              "professional_status",
+              "availability_reason",
+              "applicability",
+              "owner",
+              "tranche",
+              "depends_on"
+            ],
+            "properties": {
+              "stage_id": {
+                "type": "string",
+                "pattern": "^[a-z0-9-]+$"
+              },
+              "order": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 15
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1
+              },
+              "relative_path": {
+                "type": "string",
+                "pattern": "^docs/"
+              },
+              "profile_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "advisor_step": {
+                "type": "string",
+                "minLength": 1
+              },
+              "allowed_modes": {
+                "type": "array",
+                "minItems": 0,
+                "items": {
+                  "enum": [
+                    "MANUAL",
+                    "IMPORT",
+                    "DEVPL_MOCK",
+                    "LOCAL_MODEL",
+                    "IE_E",
+                    "IE_D"
+                  ]
+                },
+                "uniqueItems": true
+              },
+              "semantic_type": {
+                "type": "string",
+                "minLength": 1
+              },
+              "mip_stage": {
+                "type": "string",
+                "minLength": 1
+              },
+              "professional_status": {
+                "type": "string",
+                "minLength": 1
+              },
+              "availability_reason": {
+                "type": "string",
+                "minLength": 1
+              },
+              "applicability": {
+                "type": "string",
+                "minLength": 1
+              },
+              "owner": {
+                "type": "string",
+                "minLength": 1
+              },
+              "tranche": {
+                "type": "string",
+                "minLength": 1
+              },
+              "dependency_profile_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "dependency_profile_version": {
+                "type": "string",
+                "minLength": 1
+              },
+              "operative": {
+                "type": "boolean"
+              },
+              "mip_artifact_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "uniqueItems": true
+              },
+              "depends_on": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "uniqueItems": true
+              }
+            },
+            "additionalProperties": false,
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "operative": {
+                      "const": false
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "allowed_modes": {
+                      "maxItems": 0
+                    }
+                  }
+                }
+              }
+            ]
           }
         },
-        "additionalProperties": false
-      }
+        "authority": {
+          "type": "object",
+          "required": [
+            "mip_registry",
+            "mip_registry_sha256",
+            "first_phase",
+            "last_phase"
+          ],
+          "properties": {
+            "mip_registry": {
+              "const": ".devpilot/gsdlc/mip_workflow_registry.json"
+            },
+            "mip_registry_sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "first_phase": {
+              "const": "INTAKE"
+            },
+            "last_phase": {
+              "const": "TEST_PLAN"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
     }
-  },
-  "additionalProperties": false
+  ]
 }

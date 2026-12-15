@@ -28,36 +28,61 @@ class ProviderPlanBody(BaseModel):
 
 
 class ExternalCatalogueBody(BaseModel):
-    bundle: dict[str, Any]
+    bundle: dict[str, Any] | None = None
+    preferences: dict[str, Any] | None = None
+    workspace_id: str | None = None
+    reuse_authority: dict[str, Any] | None = None
+    scope_authority_ref: str | None = None
+    issue_scope: dict[str, Any] | None = None
     expected_revision: int = Field(ge=0)
     confirmed: bool = False
     expected_plan_sha256: str | None = None
 
 
+def _authoring_catalogue_context(service,principal,session,*,include_plan=False):
+    from devpilot_core.application import authoring_workspace_e as e
+    result=service.pre_code_wizard.status(effective_roles=list(service.rbac.canonical_roles(principal)),workspace_scopes=list(principal.workspace_scopes))
+    if not result.ok:return None,None
+    projection=result.data['pre_code'];workspace=projection.get('workspace_id')
+    if projection.get('catalog_kind')!='SUCCESSOR':return None,None
+    if not include_plan:return workspace,None
+    try:
+        with e.operation_scope(service,principal,session):
+            return workspace,e.project(service,principal,session).get('authority_plan')
+    except (ValueError,KeyError,TypeError,OSError,RuntimeError):return workspace,None
+
+
 @router.get('/api/v1/settings/model-gateway/external-catalogue')
 def external_catalogue_status(request: Request,service: ApplicationService=Depends(get_application_service)) -> JSONResponse:
     try:
-        principal,_=_settings_principal(request)
+        principal,session=_settings_principal(request)
         if 'owner' not in service.rbac.canonical_roles(principal):raise SettingsDenied('OWNER_REQUIRED')
-        from devpilot_core.modeling.external_catalogue import load
+        from devpilot_core.modeling.external_catalogue import load,technical_routes
         from devpilot_core.application.authoring_workspace_e import configuration_options
-        data=load(service.root)
-        return _settings_reply('settings.model_gateway.external_catalogue',{'revision':data['revision'],'bundle':data['bundle'],'configuration_options':configuration_options(service.root),'model_calls':0,'permissions_granted':False})
+        data=load(service.root);workspace,plan=_authoring_catalogue_context(service,principal,session,include_plan=True)
+        from devpilot_core.policy.authoring_budget import digest
+        return _settings_reply('settings.model_gateway.external_catalogue',{'revision':data['revision'],'bundle':data['bundle'],'configuration_options':configuration_options(service.root),'technical_routes':technical_routes(service.root,data['bundle']),'workspace_id':workspace,'authority_plan':plan,'authority_plan_sha256':digest(plan) if plan else None,'model_calls':0,'permissions_granted':False})
     except SettingsDenied:
         return _settings_reply('settings.model_gateway.external_catalogue',{'reason':'OWNER_REQUIRED'},403)
+    except (ValueError,KeyError,TypeError,OSError,RuntimeError) as error:
+        from devpilot_core.application.authoring_runtime_e import safe_error
+        return _settings_reply('settings.model_gateway.external_catalogue',{'reason':safe_error(error)},409)
 
 
 @router.post('/api/v1/settings/model-gateway/external-catalogue')
 def external_catalogue_register(request: Request,body: ExternalCatalogueBody,service: ApplicationService=Depends(get_application_service)) -> JSONResponse:
     try:
-        principal,_=_settings_principal(request)
+        principal,session=_settings_principal(request)
         if 'owner' not in service.rbac.canonical_roles(principal):raise SettingsDenied('OWNER_REQUIRED')
         from devpilot_core.modeling.external_catalogue import register
-        data=register(service.root,body.model_dump(),principal.actor_id)
+        workspace,plan=(None,None)
+        if body.preferences is not None or body.scope_authority_ref is not None or body.issue_scope is not None:
+            workspace,plan=_authoring_catalogue_context(service,principal,session,include_plan=body.scope_authority_ref is not None or body.issue_scope is not None)
+        data=register(service.root,body.model_dump(),principal.actor_id,workspace_id=workspace,authority_plan=plan)
         return _settings_reply('settings.model_gateway.external_catalogue.register',data)
     except SettingsDenied:
         return _settings_reply('settings.model_gateway.external_catalogue.register',{'reason':'OWNER_REQUIRED'},403)
-    except (ValueError,KeyError,TypeError,OSError) as error:
+    except (ValueError,KeyError,TypeError,OSError,RuntimeError) as error:
         from devpilot_core.application.authoring_runtime_e import safe_error
         return _settings_reply('settings.model_gateway.external_catalogue.register',{'reason':safe_error(error)},409)
 

@@ -9,7 +9,9 @@ const approvals=read('src/pages/ApprovalCenterView.ts');
 const required=[
   ['route',main.includes("path: '/pre-code'")&&main.includes('ui.pre-code-wizard')],
   ['wizard-render',main.includes('renderPreCodeWizardView')],
-  ['seven-stage-copy',view.includes('Product Vision → Scope → Requirements → Architecture → Security → Test Strategy → Traceability')],
+  ['legacy-seven-stages',JSON.parse(fs.readFileSync(new URL('../../../.devpilot/gsdlc/pre_code_wizard_catalog.json',import.meta.url),'utf8')).stages.length===7],
+  ['dynamic-server-catalog',view.includes('preCode.stages.map')&&view.includes('${preCode.stages.length} etapas')&&JSON.parse(fs.readFileSync(new URL('../../../.devpilot/gsdlc/pre_code_wizard_catalog_v2.json',import.meta.url),'utf8')).stages.length===15],
+  ['no-skip-probe',!view.includes('Intentar abrir')&&!view.includes('onBlockedAttempt')&&!view.includes('skipFeedback')&&view.includes("setAttribute('aria-current','step')")],
   ['action-guide',view.includes('renderPreCodeActionGuide')&&view.includes('selectAuthoringMode')],
   ['manual-import',view.includes('Modo de autoría')&&view.includes('Importar archivo local')&&view.includes('data-pre-code-authoring-file')&&view.includes('selectAuthoringMode')],
   ['draft-first',view.includes('Generar propuesta con DevPilot')&&view.includes('Propuesta completa generada como DRAFT')],

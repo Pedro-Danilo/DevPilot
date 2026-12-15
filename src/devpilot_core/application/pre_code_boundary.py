@@ -66,7 +66,11 @@ def load_pre_code_boundary(platform_root: Path, workspace_id: str) -> dict[str, 
             from devpilot_core.workspace.manager import parse_project_yaml_metadata
             context=UiWorkspaceContextResolver(root).resolve()
             meta=parse_project_yaml_metadata(context.project_file) if context.valid and context.project_file else {}
-            catalog=json.loads((root/CATALOG).read_text(encoding='utf-8'))
+            from .pre_code_catalog import PreCodeCatalog
+            catalogs=PreCodeCatalog(root)
+            selection=catalogs.bootstrap_selection(workspace_id,context.active_workspace_root) if context.valid and context.active_workspace_id==workspace_id else None
+            catalog=catalogs.load(selection)
+            if selection is not None:initial={'profile_id':catalog['profile_id'],'status':'NOT_STARTED','stages':{},'catalog_selection':selection}
             ids={x['stage_id'] for x in catalog['stages']}
             if context.active_workspace_id==workspace_id and meta.get('technology_decision_status')=='deferred-to-architecture' and catalog['schema_id']=='devpilot.gsdlc05e.pre_code_wizard_catalog.v1' and ids=={'product-vision','scope','requirements','architecture','security','test-strategy','traceability'}:
                 initial={'profile_id':catalog['profile_id'],'status':'NOT_STARTED','stages':{}}
@@ -88,7 +92,15 @@ def load_pre_code_boundary(platform_root: Path, workspace_id: str) -> dict[str, 
             "reason_code": "PRE_CODE_RUNTIME_STATE_INVALID",
         }
     stages = state.get("stages") if isinstance(state.get("stages"), dict) else {}
-    ordered = ("product-vision", "scope", "requirements", "architecture", "security", "test-strategy", "traceability")
+    try:
+        from .pre_code_catalog import PreCodeCatalog
+        catalog=PreCodeCatalog(root).for_state(state)
+        descriptors=sorted(catalog['stages'],key=lambda s:s['order'])
+        ordered=tuple(s['stage_id'] for s in descriptors)
+        if stages and set(stages)!=set(ordered):raise ValueError('PRE_CODE_CATALOG_STATE_MISMATCH')
+    except (OSError,ValueError,KeyError,TypeError):
+        return {'available':False,'workspace_id':workspace_id,'reason_code':'PRE_CODE_CATALOG_STATE_INVALID',
+                'read_only':True,'source_mutations_performed':False}
     statuses = {stage_id: str((stages.get(stage_id) or {}).get("status") or "MISSING") for stage_id in ordered}
     frozen = sum(1 for status in statuses.values() if status == "FROZEN")
     current = next((stage_id for stage_id in ordered if statuses[stage_id] != "FROZEN"), None)
@@ -116,9 +128,13 @@ def load_pre_code_boundary(platform_root: Path, workspace_id: str) -> dict[str, 
         except (ValueError,OSError):revalidation={'status':'REQUIRED','reason':'ENGINEERING_STATE_UNREADABLE'}
     stale=revalidation.get('status') in ('REQUIRED','IN_PROGRESS')
     all_frozen = frozen == len(ordered)
-    ready = bool(not stale and all_frozen and str(miasi.get("gate_status") or "").upper() == "PASS" and str(state.get("status") or "").upper() == "PRE_CODE_READY")
+    pending_scope=catalog['schema_id']=='devpilot.gsdlc05e.pre_code_wizard_catalog.v2'
+    ready = bool(not pending_scope and not stale and all_frozen and str(miasi.get("gate_status") or "").upper() == "PASS" and str(state.get("status") or "").upper() == "PRE_CODE_READY")
     return {
         "available": True,
+        "catalog_selection": state.get("catalog_selection"),
+        "catalog_version": catalog["version"],
+        "full_mip_pre_code_accepted": False,
         "profile_id": str(state.get("profile_id") or "guided-pre-code-manual-v1"),
         "workspace_id": workspace_id,
         "state_status": str(state.get("status") or "NOT_STARTED"),

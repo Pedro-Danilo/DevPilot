@@ -306,9 +306,13 @@ export function renderWorkspaceDocumentsView(tokenProvider: () => string, sessio
           if(!sourceHistory.open||sourceLoaded)return;sourceLoaded=true;
           const client=new DevPilotApiClient({token:tokenProvider()});
           try{const result=await client.preCodeStatus();if(!result.ok)throw new Error(result.message);
-            const ids=result.data.pre_code.authoring_e?.confirmed_sources?.map(s=>s.id)??[];
-            if(!ids.length){sourceHistory.append(document.createTextNode('No hay fuentes de entrada acreditadas para este proyecto.'));return;}
-            sourceHistory.append(renderAuthoringOperations(client,undefined,async()=>{await load(false);},activeWorkspaceId,ids,[],true));
+            const projection=result.data.pre_code;
+            if(projection.workspace_id!==activeWorkspaceId)throw new Error('El proyecto activo cambió. Actualiza Documentos antes de consultar fuentes.');
+            const ids=projection.authoring_e?.confirmed_sources?.filter(s=>(!s.state||s.state==='REGISTERED_FROZEN')&&['business-need','project-context','owner-constraints','owner-decision-register'].includes(s.id)).map(s=>s.id)??[];
+            if(!ids.length){sourceHistory.append(document.createTextNode('No hay fuentes de entrada registradas para la etapa. Las fuentes recuperadas del intake se registran al confirmar en Pre-code.'));return;}
+            const stage=projection.catalog_kind==='SUCCESSOR'?projection.current_stage_id:'product-vision';
+            if(!stage){sourceHistory.append(document.createTextNode('No hay etapa de autoría vigente para consultar estas fuentes.'));return;}
+            sourceHistory.append(renderAuthoringOperations(client,undefined,async()=>{await load(false);},activeWorkspaceId,ids,[],true,stage));
           }catch(error){sourceHistory.append(document.createTextNode(error instanceof Error?error.message:'Fuentes no disponibles.'));}
         });next.append(sourceHistory);
       }

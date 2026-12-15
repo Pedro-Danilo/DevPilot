@@ -9,9 +9,14 @@ import os,tempfile,time
 from devpilot_core.policy.authoring_budget import require, digest, sha, hash_valid, canonical
 
 class DurableAuthoringBudget:
-    def __init__(self, path: Path, *, workspace: str, cap: int):
+    def __init__(self, path: Path, *, workspace: str, cap: int, read_only=False):
         require(type(cap) is int and 0 < cap <= 100_000_000 and bool(workspace),'E_BUDGET_INVALID')
-        self.path=Path(path); self.workspace=workspace; self.cap=cap
+        self.path=Path(path); self.workspace=workspace; self.cap=cap;self.read_only=read_only
+        if read_only:
+            require(self.path.is_file(),'E_LEDGER_NOT_FOUND')
+            with self.tx(read_only=True) as c:
+                require(c.execute('SELECT cap FROM budget WHERE workspace=?',(workspace,)).fetchone()[0]==cap,'E_BUDGET_POLICY_CHANGED')
+            return
         self.path.parent.mkdir(parents=True,exist_ok=True)
         if self.path.is_file():
             with closing(sqlite3.connect(self.path)) as prior:
@@ -36,11 +41,13 @@ class DurableAuthoringBudget:
             c.execute('INSERT OR IGNORE INTO budget VALUES (?,?)',(workspace,cap))
             require(c.execute('SELECT cap FROM budget WHERE workspace=?',(workspace,)).fetchone()[0]==cap,'E_BUDGET_POLICY_CHANGED')
     @contextmanager
-    def tx(self):
-        c=sqlite3.connect(self.path,timeout=30,isolation_level=None)
+    def tx(self,*,read_only=False):
+        require(read_only or not self.read_only,'E_READ_ONLY_LEDGER')
+        c=sqlite3.connect(self.path.resolve().as_uri()+'?mode=ro' if read_only else self.path,uri=read_only,timeout=30,isolation_level=None)
         c.row_factory=sqlite3.Row
         try:
-            c.execute('PRAGMA synchronous=FULL');c.execute('BEGIN IMMEDIATE');yield c;c.commit()
+            if not read_only:c.execute('PRAGMA synchronous=FULL')
+            c.execute('BEGIN' if read_only else 'BEGIN IMMEDIATE');yield c;c.commit()
         except BaseException:c.rollback();raise
         finally:c.close()
     def _cycle(self,c,cycle):
@@ -48,14 +55,20 @@ class DurableAuthoringBudget:
         require(row is not None,'E_CYCLE_UNKNOWN');return row
     def _total(self,c):
         return c.execute("SELECT COALESCE(SUM(CASE WHEN a.status='SETTLED' THEN a.cost WHEN a.status='RELEASED' THEN 0 ELSE a.cap END),0) FROM attempts a JOIN cycles j ON a.cycle=j.id WHERE j.workspace=?",(self.workspace,)).fetchone()[0]
-    def reserve(self, cycle, binding, caps, *, limited_authority=None):
+    def reserve(self, cycle, binding, caps, *, limited_authority=None, phase_caps=None):
         require(hash_valid(cycle) and hash_valid(binding) and type(caps) is dict and 'AUTHOR' in caps and 'EVALUATOR_PRIMARY' in caps and all(type(v) is int and v>0 for v in caps.values()),'E_RESERVATION_INVALID')
         require(set(caps)<= {'AUTHOR','EVALUATOR_PRIMARY','EVALUATOR_SECONDARY','REFINER','REEVAL_PRIMARY','REEVAL_SECONDARY'},'E_ROLE_INVALID')
+        if phase_caps is not None:
+            require(set(caps)=={'AUTHOR','EVALUATOR_PRIMARY'} and set(phase_caps)==set(caps)|{'REFINER','REEVAL_PRIMARY'} and all(type(v) is int and v>0 for v in phase_caps.values()) and all(phase_caps[k]==v for k,v in caps.items()),'E_PHASE_PLAN_INVALID')
+            require(limited_authority and sum(phase_caps.values())<=limited_authority['max_micro_usd'] and len(phase_caps)<=limited_authority['max_dispatches'],'E_PHASE_GRANT_INVALID')
         with self.tx() as c:
             prior=c.execute('SELECT * FROM cycles WHERE id=?',(cycle,)).fetchone()
             if prior is not None:
                 require(prior['workspace']==self.workspace and prior['binding']==binding,'E_CYCLE_CONFLICT')
-                require({r['role']:r['cap'] for r in c.execute('SELECT role,cap FROM attempts WHERE cycle=?',(cycle,))}==caps,'E_CYCLE_CONFLICT')
+                existing={r['role']:r['cap'] for r in c.execute('SELECT role,cap FROM attempts WHERE cycle=?',(cycle,))}
+                phase=self._phase(c,cycle,'PHASE_PLAN')
+                if phase_caps is None:require(phase is None and existing==caps,'E_CYCLE_CONFLICT')
+                else:require(phase and phase['caps']==phase_caps and phase['binding']==binding and phase['authority']==limited_authority['sha256'] and all(existing.get(k)==v for k,v in caps.items()) and all(k in phase_caps and v<=phase_caps[k] for k,v in existing.items()),'E_PHASE_PLAN_DRIFT')
                 return False
             # Overrun/unknown pauses new cycles; never cancels in-flight calls.
             require(not c.execute("SELECT 1 FROM attempts a JOIN cycles j ON a.cycle=j.id WHERE j.workspace=? AND (a.status IN ('INTENT','UNCERTAIN','BOUNDED') OR (a.status='SETTLED' AND a.cost>a.cap)) LIMIT 1",(self.workspace,)).fetchone(),'E_BUDGET_RECONCILIATION_REQUIRED')
@@ -68,7 +81,64 @@ class DurableAuthoringBudget:
                 require(prior_grant is None or (prior_grant['cycle']==cycle and prior_grant['binding']==binding),'E_SINGLE_AUTHORITY_CYCLE_CONSUMED')
                 c.execute('INSERT OR IGNORE INTO limited_authority_cycles VALUES (?,?,?,?)',(grant['sha256'],self.workspace,cycle,binding))
             c.execute('INSERT INTO cycles VALUES (?,?,?)',(cycle,self.workspace,binding))
-            c.executemany("INSERT INTO attempts(cycle,role,cap,status) VALUES (?,?,?,'RESERVED')",[(cycle,r,v) for r,v in caps.items()]);return True
+            c.executemany("INSERT INTO attempts(cycle,role,cap,status) VALUES (?,?,?,'RESERVED')",[(cycle,r,v) for r,v in caps.items()])
+            if phase_caps is not None:self._phase_write(c,cycle,{'kind':'PHASE_PLAN','binding':binding,'authority':limited_authority['sha256'],'caps':phase_caps,'max_micro_usd':limited_authority['max_micro_usd'],'max_dispatches':limited_authority['max_dispatches']})
+            return True
+
+    def _phase(self,c,cycle,kind):
+        from devpilot_core.validation.authoring_identity import strict_json
+        rows=c.execute('SELECT payload FROM job_controls WHERE cycle=? AND kind=?',(cycle,kind)).fetchall()
+        require(len(rows)<=1,'E_PHASE_EVENT_DUPLICATE')
+        return strict_json(rows[0]['payload']) if rows else None
+
+    def _phase_write(self,c,cycle,event):
+        previous=self._phase(c,cycle,event['kind'])
+        require(previous is None or previous==event,'E_PHASE_EVENT_DRIFT')
+        if previous is None:c.execute('INSERT INTO job_controls VALUES (?,?,?,?)',(cycle,digest(event),event['kind'],canonical(event)))
+
+    def phase_state(self,cycle):
+        with self.tx(read_only=True) as c:
+            self._cycle(c,cycle)
+            return {k:self._phase(c,cycle,k) for k in ('PHASE_PLAN','PHASE_CONTINUE','PHASE_REQUEST_AUTHOR','PHASE_REQUEST_EVALUATOR_PRIMARY','PHASE_REQUEST_REFINER','PHASE_REQUEST_REEVAL_PRIMARY')}
+
+    def confirm_refinement(self,cycle,*,binding,raw_sha256,adjudication_sha256,refiner_request_sha256):
+        require(hash_valid(raw_sha256) and hash_valid(adjudication_sha256) and hash_valid(refiner_request_sha256),'E_PHASE_CANDIDATE_INVALID')
+        with self.tx() as c:
+            require(self._cycle(c,cycle)['binding']==binding and self._phase(c,cycle,'PHASE_PLAN'),'E_PHASE_PLAN_MISSING')
+            require(not self._phase(c,cycle,'CANCEL'),'E_JOB_CANCELLED')
+            rows={r['role']:r for r in c.execute('SELECT * FROM attempts WHERE cycle=?',(cycle,))}
+            require(all(rows.get(k) is not None and rows[k]['status']=='SETTLED' for k in ('AUTHOR','EVALUATOR_PRIMARY')),'E_PHASE_PARENT_NOT_SETTLED')
+            from devpilot_core.validation.authoring_identity import strict_json
+            require(strict_json(rows['AUTHOR']['receipt'])['raw_sha256']==raw_sha256,'E_PHASE_RAW_DRIFT')
+            require(c.execute("SELECT 1 FROM checkpoints WHERE cycle=? AND stage='ADJUDICATION' AND fingerprint=?",(cycle,adjudication_sha256)).fetchone(),'E_PHASE_ADJUDICATION_DRIFT')
+            self._phase_write(c,cycle,{'kind':'PHASE_CONTINUE','binding':binding,'raw_sha256':raw_sha256,'adjudication_sha256':adjudication_sha256,'refiner_request_sha256':refiner_request_sha256})
+
+    def reserve_phase_request(self,cycle,*,binding,role,request,input_upper,output_upper,cost,token_limit):
+        order=('AUTHOR','EVALUATOR_PRIMARY','REFINER','REEVAL_PRIMARY')
+        require(role in order and hash_valid(request) and all(type(v) is int and v>0 for v in (input_upper,output_upper,cost,token_limit)),'E_PHASE_REQUEST_INVALID')
+        with self.tx() as c:
+            require(self._cycle(c,cycle)['binding']==binding,'E_AUTHORITY_BINDING_DRIFT')
+            plan=self._phase(c,cycle,'PHASE_PLAN');require(plan and cost<=plan['caps'][role],'E_PHASE_COST_RESERVE')
+            require(not self._phase(c,cycle,'CANCEL'),'E_JOB_CANCELLED')
+            rows={r['role']:r for r in c.execute('SELECT * FROM attempts WHERE cycle=?',(cycle,))}
+            require(all(rows.get(k) is not None and rows[k]['status']=='SETTLED' for k in order[:order.index(role)]),'E_PHASE_PARENT_NOT_SETTLED')
+            confirmation=self._phase(c,cycle,'PHASE_CONTINUE')
+            require(role in order[:2] or confirmation,'E_PHASE_CONFIRM_REQUIRED')
+            if role=='REFINER':require(confirmation['refiner_request_sha256']==request,'E_PHASE_CONFIRM_REQUEST_DRIFT')
+            require(not c.execute("SELECT 1 FROM attempts a JOIN cycles j ON a.cycle=j.id WHERE j.workspace=? AND (a.status IN ('INTENT','UNCERTAIN','BOUNDED') OR (a.status='SETTLED' AND a.cost>a.cap))",(self.workspace,)).fetchone(),'E_BUDGET_RECONCILIATION_REQUIRED')
+            previous=[self._phase(c,cycle,'PHASE_REQUEST_'+k) for k in order[:order.index(role)]]
+            require(all(previous),'E_PHASE_PRIOR_REQUEST_MISSING')
+            require(sum(x['input_upper']+x['output_upper'] for x in previous)+input_upper+output_upper<=token_limit,'E_PHASE_AGGREGATE_TOKEN_CAP')
+            event={'kind':'PHASE_REQUEST_'+role,'binding':binding,'request_sha256':request,'input_upper':input_upper,'output_upper':output_upper,'cost_upper_micro_usd':cost}
+            self._phase_write(c,cycle,event)
+            row=rows.get(role)
+            if row is not None:
+                require(row['status']=='RESERVED' and row['cap']>=cost and row['request'] is None,'E_PHASE_NO_RETRY')
+                return False
+            require(role in order[2:] and len(rows)<plan['max_dispatches'],'E_PHASE_ROLE_LIMIT')
+            consumed=sum(r['cost'] if r['status']=='SETTLED' else r['cap'] if r['status']!='RELEASED' else 0 for r in rows.values())
+            require(consumed+cost<=plan['max_micro_usd'] and self._total(c)+cost<=self.cap,'E_PHASE_SUPPLEMENTAL_BUDGET')
+            c.execute("INSERT INTO attempts(cycle,role,cap,status) VALUES (?,?,?,'RESERVED')",(cycle,role,cost));return True
     def reserve_same_raw_evaluation(self,decision,decision_sha256,request,upper_cost):
         """One supplemental REEVAL slot; never reopen the parent's terminal rows.
 
@@ -116,6 +186,9 @@ class DurableAuthoringBudget:
                     require(role=='REEVAL_PRIMARY' and request==scope['request_sha256'] and upper_cost<=scope['cap_micro_usd'] and time.time()<scope['expires_at'],'E_SAME_RAW_CLAIM_SCOPE')
                     require(not c.execute("SELECT 1 FROM job_controls WHERE cycle=? AND kind='CANCEL'",(scope['parent_cycle'],)).fetchone(),'E_JOB_CANCELLED')
             require(not c.execute("SELECT 1 FROM job_controls WHERE cycle=? AND kind='CANCEL'",(cycle,)).fetchone(),'E_JOB_CANCELLED')
+            if self._phase(c,cycle,'PHASE_PLAN'):
+                event=self._phase(c,cycle,'PHASE_REQUEST_'+role)
+                require(event and event['request_sha256']==request and event['cost_upper_micro_usd']==upper_cost,'E_PHASE_CLAIM_DRIFT')
             a=c.execute('SELECT * FROM attempts WHERE cycle=? AND role=?',(cycle,role)).fetchone()
             require(a is not None and a['status']=='RESERVED' and upper_cost<=a['cap'],'E_ATTEMPT_DENIED_NO_RETRY')
             require(not c.execute("SELECT 1 FROM attempts a JOIN cycles j ON a.cycle=j.id WHERE j.workspace=? AND a.status IN ('INTENT','UNCERTAIN')",(self.workspace,)).fetchone(),'E_ATTEMPT_RECONCILIATION_REQUIRED')
@@ -160,16 +233,50 @@ class DurableAuthoringBudget:
             c.execute('INSERT INTO receipt_reconciliations VALUES (?,?,?)',(cycle,a['receipt'],rb))
             c.execute("UPDATE attempts SET status=?,cost=?,receipt=? WHERE cycle=? AND role='AUTHOR'",('SETTLED' if exact is not None else 'BOUNDED',exact,rb,cycle))
             return successor
+    def acknowledge_author_auth_rejection(self,cycle,*,binding,expected_request,expected_receipt,actor,expected_error='E_HTTP_STATUS_401'):
+        """Terminal explicit AUTHOR 401 or local response-security block without candidate; retain full financial hold.
+
+        No provider billing claim, no replay, no modification of the wire receipt.
+        This is not a general uncertainty override. Future grants are separate.
+        """
+        from devpilot_core.validation.authoring_identity import strict_json
+        require(type(actor) is str and bool(actor) and hash_valid(expected_request) and hash_valid(expected_receipt),'E_AUTH_REJECTION_IDENTITY')
+        require(expected_error in ('E_HTTP_STATUS_401','E_RESPONSE_SECRET_BLOCK'),'E_AUTH_REJECTION_KIND')
+        kind='AUTH_REJECTION_HELD' if expected_error=='E_HTTP_STATUS_401' else 'RESPONSE_SECRET_REJECTION_HELD'
+        with self.tx() as c:
+            require(self._cycle(c,cycle)['binding']==binding,'E_RECONCILE_BINDING')
+            rows={x['role']:x for x in c.execute('SELECT * FROM attempts WHERE cycle=?',(cycle,))}
+            a=rows.get('AUTHOR')
+            require(a and a['status'] in ('UNCERTAIN','REJECTED_HELD') and a['cost'] is None and a['request']==expected_request and a['raw']==b'' and a['receipt'] and sha(a['receipt'])==expected_receipt,'E_AUTH_REJECTION_RECEIPT')
+            rr=strict_json(a['receipt'])
+            require(rr.get('role')=='AUTHOR' and rr.get('request_sha256')==expected_request and rr.get('transport')=='HTTPS_POST' and rr.get('transport_error')==expected_error and rr.get('complete') is False and rr.get('billing_status')=='UNKNOWN' and rr.get('cost_micro_usd') is None and rr.get('provider_response_id') is None and rr.get('raw_sha256')==rr.get('wire_response_sha256')==sha(b'') and rr.get('retry_allowed') is False,'E_AUTH_REJECTION_RECEIPT')
+            require(all(v['status'] in ('RESERVED','RELEASED') and v['request'] is None and v['raw'] is None and v['receipt'] is None and v['cost'] is None for k,v in rows.items() if k!='AUTHOR'),'E_AUTH_REJECTION_OTHER_DISPATCH')
+            if a['status']=='REJECTED_HELD':
+                prior=c.execute("SELECT payload FROM job_controls WHERE cycle=? AND kind=?",(cycle,kind)).fetchone()
+                require(prior is not None,'E_AUTH_REJECTION_HISTORY');return strict_json(prior['payload'])
+            event={'kind':kind,'binding':binding,'actor_id':actor,'role':'AUTHOR','request_sha256':expected_request,'receipt_sha256':expected_receipt,'retained_micro_usd':a['cap'],'cost_micro_usd':None,'billing_status':'UNKNOWN','provider_http_status':401 if expected_error=='E_HTTP_STATUS_401' else None,'automatic_retry':False,'timestamp':int(time.time())}
+            if expected_error=='E_RESPONSE_SECRET_BLOCK':event['diagnostic']=expected_error
+            c.execute('INSERT INTO job_controls VALUES (?,?,?,?)',(cycle,digest(event),event['kind'],canonical(event)))
+            c.execute("UPDATE attempts SET status='REJECTED_HELD' WHERE cycle=? AND role='AUTHOR'",(cycle,))
+            c.execute("UPDATE attempts SET status='RELEASED' WHERE cycle=? AND status='RESERVED'",(cycle,))
+            return event
+
+    def rejected_hold_for_artifact(self,key):
+        from devpilot_core.validation.authoring_identity import strict_json
+        with self.tx(read_only=True) as c:
+            rows=c.execute("SELECT a.cap,p.payload FROM attempts a JOIN cycles j ON a.cycle=j.id JOIN job_pins p ON p.cycle=a.cycle WHERE j.workspace=? AND a.status='REJECTED_HELD'",(self.workspace,))
+            return sum(row['cap'] for row in rows if strict_json(row['payload']).get('artifact_key')==key)
+
     def release_unused(self,cycle):
         with self.tx() as c:
             self._cycle(c,cycle);c.execute("UPDATE attempts SET status='RELEASED' WHERE cycle=? AND status='RESERVED'",(cycle,))
     def view(self,cycle=None):
-        with self.tx() as c:
+        with self.tx(read_only=True) as c:
             if cycle is not None:self._cycle(c,cycle)
             rows=c.execute('SELECT a.* FROM attempts a JOIN cycles j ON a.cycle=j.id WHERE j.workspace=?'+(' AND a.cycle=?' if cycle is not None else ''),(self.workspace,cycle) if cycle is not None else (self.workspace,)).fetchall()
             return {'cap_micro_usd':self.cap,'held_or_settled_micro_usd':self._total(c),'remaining_micro_usd':self.cap-self._total(c),'attempts':[{'cycle':r['cycle'],'role':r['role'],'status':r['status'],'cap_micro_usd':r['cap'],'cost_micro_usd':r['cost'],'request_sha256':r['request'],'raw_sha256':sha(r['raw']) if r['raw'] is not None else None,'receipt_sha256':sha(r['receipt']) if r['receipt'] is not None else None} for r in rows]}
     def read_attempt(self,cycle,role):
-        with self.tx() as c:
+        with self.tx(read_only=True) as c:
             self._cycle(c,cycle);r=c.execute('SELECT * FROM attempts WHERE cycle=? AND role=?',(cycle,role)).fetchone();require(r is not None,'E_ATTEMPT_UNKNOWN');return dict(r)
 
     def pin_job(self,cycle,pins):
@@ -195,7 +302,7 @@ class DurableAuthoringBudget:
 
     def job_view(self,cycle):
         from devpilot_core.validation.authoring_identity import strict_json
-        with self.tx() as c:
+        with self.tx(read_only=True) as c:
             row=self._cycle(c,cycle);pins=c.execute('SELECT payload FROM job_pins WHERE cycle=?',(cycle,)).fetchone()
             checkpoints=c.execute('SELECT stage,fingerprint FROM checkpoints WHERE cycle=? ORDER BY stage,fingerprint',(cycle,)).fetchall()
             events=[strict_json(r['payload']) for r in c.execute('SELECT payload FROM job_controls WHERE cycle=? ORDER BY rowid',(cycle,))]

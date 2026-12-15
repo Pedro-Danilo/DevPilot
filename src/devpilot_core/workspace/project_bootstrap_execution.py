@@ -148,6 +148,7 @@ def _render_project_yaml(intake: ProjectIntake) -> str:
     )
     if intake.business_need:
         base += (
+            "business_need_encoding: json-string-v1\n"
             f"business_need: {json.dumps(intake.business_need.strip(), ensure_ascii=False)}\n"
             f"technology_decision_status: {intake.technology_decision_status}\n"
             "stack:\n"
@@ -195,6 +196,7 @@ class BootstrapExecutionInput:
     role_at_decision: str
     fault_stage: str | None = None
     dependency_mode: str = "defer-network"
+    pre_code_catalog_selection: Mapping[str, Any] | None = None
 
 
 class ProjectBootstrapExecutor:
@@ -473,6 +475,8 @@ class ProjectBootstrapExecutor:
             "controlled_platform_state_writes": 2 if project_context_runtime else 0,
             "project_writes_outside_workspace": 0,
         }
+        if data.pre_code_catalog_selection is not None:
+            execution["pre_code_catalog_selection"]=dict(data.pre_code_catalog_selection)
         execution["execution_hash"] = stable_sha256(execution)
         manifest = target / ".devpilot" / "bootstrap-execution.json"
         manifest.write_text(json.dumps(execution, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")

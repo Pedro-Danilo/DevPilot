@@ -1277,6 +1277,11 @@ export interface PreCodeSemanticModel {
 
 // DEVPL-GSDLC-05-E / GSDLC-13-C — server-authoritative pre-code wizard with governed MANUAL/IMPORT and deterministic local DEVPL_MOCK for C-01.
 export interface PreCodeWizardStage {
+  operative?: boolean;
+  professional_status?: string;
+  availability_reason?: string | null;
+  mip_stage?: string | null;
+  authoring_binding?: Record<string, unknown> | null;
   candidate_revision?:string;
   upstream_revalidation_required?: boolean;
   stage_id: string;
@@ -1285,7 +1290,7 @@ export interface PreCodeWizardStage {
   relative_path: string;
   profile_id: string;
   advisor_step: string;
-  allowed_modes: Array<'MANUAL' | 'IMPORT' | 'DEVPL_MOCK' | 'LOCAL_MODEL' | 'IE_E'>;
+  allowed_modes: Array<'MANUAL' | 'IMPORT' | 'DEVPL_MOCK' | 'LOCAL_MODEL' | 'IE_D' | 'IE_E'>;
   status: 'MISSING' | 'DRAFT' | 'FINDINGS' | 'APPROVAL_REQUIRED' | 'APPLIED' | 'FROZEN' | string;
   mode?: 'MANUAL' | 'IMPORT' | 'DEVPL_MOCK' | 'LOCAL_MODEL' | null;
   draft_content?: string | null;
@@ -1304,6 +1309,8 @@ export interface PreCodeWizardStage {
 }
 
 export interface PreCodeReadiness {
+  operative_stages_total?: number;
+  planned_stages_total?: number;
   profile_id: string;
   strict: boolean;
   scope: string;
@@ -1418,8 +1425,12 @@ export interface AuthoringDProjection {
 }
 
 export interface PreCodeWizardProjection {
+  catalog_kind?: 'LEGACY' | 'SUCCESSOR';
+  catalog_version?: string;
+  catalog_selection?: {schema: string; version: string; sha256: string} | null;
   authoring_d?: AuthoringDProjection;
-  authoring_e?: {result_sha256?:string;same_raw_evaluation?:{allowed:boolean;status:string;reason:string;decision_sha256?:string;additional_cost_upper_micro_usd?:number;original_cost_micro_usd?:number;expires_at?:number};source_resolution?:{required:number;verified:number;pending:number;reason?:string|null};base_estimate_micro_usd?:number;refiner?:string;budget_advisory?:boolean;consent?:{effective:boolean;historically_confirmed:boolean;revoked:boolean;expired:boolean;new_confirmation_required:boolean};configuration_read_only?:boolean;authority_diagnostics?:Record<string,boolean>;secondary_evaluator?:string;configuration_options?:{models:{id:string;provider:string;provider_id?:string;model_id?:string;canonical_model_id?:string;model_version?:string;reeval_eligible?:boolean;display_name?:string;refiner_eligible?:boolean;secondary_eligible?:boolean;eligibility_reason?:string;author_eligible:boolean;evaluator_eligible:boolean;credential_present:boolean}[];evaluation_modes:{id:string;eligible:boolean;reason:string}[]};confirmed_sources?:{id:string;text:string;sha256:string;source_ref:string}[];business_need?:string;required_sources?:string[];source_ids?:string[];obligations?:string[];evidence_links?:{obligation:string;source_id:string;quote:string}[];status:string;mode:string;author:string;evaluator:string;initial_candidates:number;network_enabled:boolean;allowed_actions:string[];budget_status:string;professional_verified:false;next_action:string;strategy?:string;binding_sha256?:string;source_set_sha256?:string;reserve_micro_usd?:number;cap_micro_usd?:number;remaining_micro_usd?:number;refinement?:boolean;owner_review?:Record<string,unknown>|null;result?:Record<string,unknown>|null;budget?:Record<string,unknown>|null};
+  authoring_local?: {status:string;required_sources?:string[];confirmed_sources?:{id:string;sha256:string;source_ref:string;text?:string;state?:string}[];source_resolution?:{reason?:string|null};allowed_actions?:string[]};
+  authoring_e?: {reusable_preferences?:boolean;preference_needs_review?:boolean;authority_plan?:Record<string,unknown>;authority_plan_sha256?:string;project_budget_cap_micro_usd?:number;project_budget_cap_locked?:boolean;result_sha256?:string;same_raw_evaluation?:{allowed:boolean;status:string;reason:string;decision_sha256?:string;additional_cost_upper_micro_usd?:number;original_cost_micro_usd?:number;expires_at?:number};source_resolution?:{required:number;verified:number;pending:number;reason?:string|null};base_estimate_micro_usd?:number;refiner?:string;budget_advisory?:boolean;consent?:{effective:boolean;historically_confirmed:boolean;revoked:boolean;expired:boolean;new_confirmation_required:boolean};configuration_read_only?:boolean;authority_diagnostics?:Record<string,boolean>;secondary_evaluator?:string;configuration_options?:{models:{id:string;provider:string;provider_id?:string;model_id?:string;canonical_model_id?:string;model_version?:string;reeval_eligible?:boolean;pilot_refinement_pending?:boolean;display_name?:string;refiner_eligible?:boolean;secondary_eligible?:boolean;eligibility_reason?:string;historical_route?:string;access_route?:string;configured_roles?:string[];author_eligible:boolean;evaluator_eligible:boolean;credential_present:boolean}[];evaluation_modes:{id:string;eligible:boolean;reason:string}[]};confirmed_sources?:{id:string;text?:string;sha256:string;source_ref:string;state?:string}[];business_need?:string;required_sources?:string[];source_ids?:string[];obligations?:string[];evidence_links?:{obligation:string;source_id:string;quote:string}[];status:string;mode:string;author:string;evaluator:string;initial_candidates:number;network_enabled:boolean;allowed_actions:string[];budget_status:string;professional_verified:false;next_action:string;strategy?:string;binding_sha256?:string;source_set_sha256?:string;reserve_micro_usd?:number;cap_micro_usd?:number;remaining_micro_usd?:number;refinement?:boolean;owner_review?:Record<string,unknown>|null;result?:Record<string,unknown>|null;budget?:Record<string,unknown>|null};
   project_name?:string;
   architecture_inference_pending?:boolean;
   architecture_workbench_documents?:Record<ArchitectureDocumentKind,ArchitectureDocument>;

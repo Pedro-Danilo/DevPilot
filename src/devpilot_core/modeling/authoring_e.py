@@ -17,6 +17,7 @@ MODELS=ContextModels(MODELS)
 PRICE_REF='STANDARD_2026-12-05:2-input-10-output-per-MTok:no-cache-no-tools'
 WORKSPACE_PRICE_REF='COR05_STANDARD_CACHE_V1:2026-12-05:2-input-10-output-per-MTok:cache-adjusted'
 NATIVE_PRICE_REF='STANDARD_2026-12-05:billing_projection/COR05_STANDARD_CACHE_V1:rate-derived-not-invoice'
+REBIND_PRICE_REF='STANDARD_2026-12-12:COR05_STANDARD_CACHE_V1:native-exact-rebind'
 def price_ref_for(auth):
     return auth.price_ref or (WORKSPACE_PRICE_REF if auth.data_class=='OWNER_AUTHORIZED_WORKSPACE_STAGING' else PRICE_REF)
 # No long-context or nonstandard tier billing admitted here.
@@ -77,6 +78,21 @@ def billing_projection(provider,d):
     """Standard rate calculation, never invoice settlement. Explicit unknowns
     are separate from response completion. Integer tenths of micro-USD."""
     route=resolved_route(provider)
+    if route and route.get('price_ref')==REBIND_PRICE_REF:
+        # Reuse the exact I01 billing algorithm (TTL-specific cache writes,
+        # missing usage and tier checks). The registered cache-write price is
+        # a conservative reservation ceiling, not a single invoice rate.
+        native=route.get('provider_id');base=MODELS.base.get(native)
+        expected={'currency':'USD','state':'known','input_per_1k_usd':.002,
+                  'output_per_1k_usd':.01,'cache_read_per_1k_usd':.0001,
+                  'cache_write_per_1k_usd':.005 if native=='openai' else .004}
+        require(native in ('openai','anthropic') and base and provider!=native and
+                resolved_route(native) is None and route.get('model_id')==base[0] and
+                route.get('access_route')=='ie-authoring-'+native and
+                route.get('endpoint')=='https://'+base[1]+base[2] and
+                route.get('transport')==('openai-responses' if native=='openai' else 'anthropic-messages') and
+                route.get('price')==expected,'E_REBIND_NATIVE_TARIFF_DRIFT')
+        return billing_projection(native,d)
     if route:
         from decimal import Decimal,ROUND_CEILING
         usage=d.get('usage') or {};i=usage.get('input_tokens');o=usage.get('output_tokens')
@@ -182,6 +198,38 @@ def _https_post(provider,body,key):
 def request_fingerprint(request,authorization):
     return digest({'binding':authorization.binding_sha256,'role':request.role,'provider':request.provider,'payload_sha256':sha(canonical(request.payload())),'price_ref':resolved_route(request.provider)['price_ref'] if resolved_route(request.provider) else price_ref_for(authorization)})
 
+def response_security_diagnostic(root, raw, key):
+    """No unsafe value or matched substring leaves this function. Preserve the
+    existing wire scan and also scan decoded JSON strings (including escapes).
+    A blocked response is discarded; these codes are diagnostic, not waivers.
+    """
+    from devpilot_core.policy.secrets import _load_cached_guard_pattern_catalog
+    guard=SecretGuard(root)
+    def inspect(text, scope):
+        if key and key in text:
+            return {'kind':'EXACT_ACTIVE_CREDENTIAL','scope':scope,'rule_ids':[]}
+        decision=guard.scan_text(text,subject='E-response')
+        if decision.effect.value!='block':return None
+        if decision.rule_id=='POLICY_GUARD_PATTERN_CATALOG_INVALID_BLOCKED':
+            return {'kind':'CATALOG_INVALID','scope':scope,'rule_ids':[]}
+        catalog=_load_cached_guard_pattern_catalog(guard.root,guard.catalog_path)
+        ids=sorted({rule.rule_id for rule in catalog.secret_value_patterns
+                    if re.fullmatch(r'[A-Z0-9_]{1,100}',rule.rule_id) and rule.compiled.search(text)})
+        return {'kind':'SECRET_PATTERN_MATCH','scope':scope,'rule_ids':ids[:32]}
+    text=raw.decode('utf-8')
+    blocked=inspect(text,'WIRE')
+    if blocked:return blocked
+    decoded=strict_json(raw) # malformed envelopes are not safe to retain
+    stack=[decoded]
+    while stack:
+        value=stack.pop()
+        if isinstance(value,dict):stack.extend(value.keys());stack.extend(value.values())
+        elif isinstance(value,list):stack.extend(value)
+        elif isinstance(value,str):
+            blocked=inspect(value,'DECODED_JSON')
+            if blocked:return blocked
+    return None
+
 def dispatch_e(request,authorization,ledger,cycle,*,root,post=None,live=None):
     require(type(request) is ERequest and type(authorization) is EAuthorization,'E_REQUEST_INVALID')
     from devpilot_core.policy.authoring_budget_e import DurableAuthoringBudget
@@ -205,17 +253,20 @@ def dispatch_e(request,authorization,ledger,cycle,*,root,post=None,live=None):
     require(bool(key) and not any(c.isspace() for c in key),'E_CREDENTIAL_UNAVAILABLE')
     request_hash=request_fingerprint(request,authorization)
     fencing_token=ledger.claim(cycle,request.role,request_hash,upper,binding=authorization.binding_sha256)
-    raw=b'';result=None
+    raw=b'';result=None;security=None;response_scanned=False
     try:
         raw=(post or _https_post)(request.provider,body,key)
         require(type(raw) is bytes and len(raw)<=4_000_000,'E_RESPONSE_INVALID')
         # Never persist an echoed credential or recognizable secret.
-        require(key.encode() not in raw and SecretGuard(root).scan_text(raw.decode('utf-8'),subject='E-response').effect.value!='block','E_RESPONSE_SECRET_BLOCK')
+        security=response_security_diagnostic(root,raw,key)
+        require(security is None,'E_RESPONSE_SECRET_BLOCK')
+        response_scanned=True
         result=parse_response(request.provider,raw)
     except Exception as exc:
         # No raw exception text/headers/secret. Unsafe bytes are not retained.
-        if raw and (key.encode() in raw or SecretGuard(root).scan_text(raw.decode('utf-8',errors='replace'),subject='E-response').effect.value=='block'):raw=b''
+        if not response_scanned:raw=b''
         result={'complete':False,'text':b'','finish':'UNKNOWN','cost_micro_usd':None,'input_tokens':None,'output_tokens':None,'provider_response_id':None,'transport_error':str(exc) if re.fullmatch(r'E_[A-Z0-9_]{1,100}',str(exc)) else type(exc).__name__,'billing_status':'UNKNOWN'}
+    if security is not None:result['response_security']=security
     receipt={k:v for k,v in result.items() if k!='text'}|{'role':request.role,'provider':request.provider,'model':MODELS[request.provider][0],'request_sha256':request_hash,'wire_response_sha256':sha(raw),'raw_sha256':sha(result['text']),'price_ref':resolved_route(request.provider)['price_ref'] if resolved_route(request.provider) else price_ref_for(authorization),'retry_allowed':False,'transport':'TEST_SPY' if post is not None else 'HTTPS_POST','route':route}
     receipt['fencing_token']=fencing_token
     ledger.record(cycle,request.role,request_hash,cost=result['cost_micro_usd'],raw=raw,receipt=canonical(receipt),fence=fencing_token)

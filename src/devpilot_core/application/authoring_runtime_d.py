@@ -143,9 +143,10 @@ def _prepare(service,principal,session,*,parent_hash=None):
 
 
 def _projection(service,h,principal,prepared):
-    jobs=service.governed_jobs;rows=[r for r in jobs.store.list() if r.get('workspace_id')==WORKSPACE and r.get('coordination',{}).get('act_sha256')==h]
+    workspace=prepared[6].workspace_id
+    jobs=service.governed_jobs;rows=[r for r in jobs.store.list() if r.get('workspace_id')==workspace and r.get('coordination',{}).get('act_sha256')==h]
     require(len(rows)<=1,'D_RUNTIME_JOB_CONFLICT')
-    data={'enabled':True,'workspace_id':WORKSPACE,'status':'READY' if not rows else 'EXISTING_JOB','allowed_actions':['generate'] if not rows else ['inspect'],'job':None,'raw':None,'professional_verified':False,'source_write_allowed':False,'next_action':'Generate D RAW' if not rows else 'Inspect existing attempt; no automatic retry'}
+    data={'enabled':True,'workspace_id':workspace,'status':'READY' if not rows else 'EXISTING_JOB','allowed_actions':['generate'] if not rows else ['inspect'],'job':None,'raw':None,'professional_verified':False,'source_write_allowed':False,'next_action':'Generate D RAW' if not rows else 'Inspect existing attempt; no automatic retry'}
     if rows:
         r=rows[0];c=r['coordination'];require(c['actor_sha256']==sha(principal.actor_id.encode()),'D_RUNTIME_AUTH_BLOCK')
         if r['status'] in ('running','cancel-requested') and c['lease_until'] is not None and time.time()>=c['lease_until']:

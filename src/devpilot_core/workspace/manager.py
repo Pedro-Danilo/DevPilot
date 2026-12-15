@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -367,6 +368,9 @@ def parse_project_yaml_metadata(path: Path) -> dict[str, Any]:
     current_section: str | None = None
     standards: list[str] = []
     mapping_sections = {"model_policy", "project_constraints", "stack"}
+    business_need_scalar: str | None = None
+    business_need_seen = False
+    encoding_seen = False
     for raw_line in path.read_text(encoding="utf-8").splitlines():
         line = raw_line.rstrip()
         if not line or line.lstrip().startswith("#"):
@@ -378,7 +382,17 @@ def parse_project_yaml_metadata(path: Path) -> dict[str, Any]:
             continue
         if not line.startswith(" ") and ":" in line:
             key, value = line.split(":", 1)
-            metadata[key.strip()] = _parse_scalar(value.strip())
+            key = key.strip()
+            if key == 'business_need':
+                if business_need_seen:
+                    raise ValueError('DUPLICATE_BUSINESS_NEED')
+                business_need_seen = True
+                business_need_scalar = value.strip()
+            if key == 'business_need_encoding':
+                if encoding_seen:
+                    raise ValueError('DUPLICATE_BUSINESS_NEED_ENCODING')
+                encoding_seen = True
+            metadata[key] = _parse_scalar(value.strip())
             current_section = None
             continue
         if current_section == "project" and line.startswith("  ") and ":" in line:
@@ -396,6 +410,18 @@ def parse_project_yaml_metadata(path: Path) -> dict[str, Any]:
                 section[key.strip()] = _parse_scalar(value.strip())
     if standards:
         metadata["standards"] = standards
+    # Newly generated typed intake uses JSON's quoted scalar grammar.
+    # Never reinterpret the bytes of legacy sources without a version marker.
+    if encoding_seen:
+        if metadata.get('business_need_encoding') != 'json-string-v1' or business_need_scalar is None:
+            raise ValueError('BUSINESS_NEED_ENCODING_INVALID')
+        try:
+            decoded = json.loads(business_need_scalar)
+        except (ValueError, TypeError) as exc:
+            raise ValueError('BUSINESS_NEED_ENCODING_INVALID') from exc
+        if not isinstance(decoded, str):
+            raise ValueError('BUSINESS_NEED_ENCODING_INVALID')
+        metadata['business_need'] = decoded
     return metadata
 
 def _parse_scalar(value: str) -> Any:
