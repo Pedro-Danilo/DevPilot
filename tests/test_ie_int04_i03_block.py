@@ -22,7 +22,11 @@ def test_common_d(family_engine):common.test_five_profiles_common_d_port(family_
 def test_common_negative(family_engine):common.test_five_profiles_material_negative_ports(family_engine)
 def test_common_e(family_engine,tmp_path,monkeypatch):common.test_five_profiles_e_simulated_transport_and_default_deny(family_engine,tmp_path,monkeypatch)
 
-def test_catalog_block_exact_and_legacy():
+def test_catalog_block_exact_and_legacy(monkeypatch):
+    # Reproduce the accepted I03 overlay independently of successor blocks.
+    from devpilot_core.application import pre_code_blocks as registry
+    all_blocks=registry.load_all
+    monkeypatch.setattr(registry,"load_all",lambda *a,**k:[x for x in all_blocks(*a,**k) if x["block"]=="I03"])
     c=PreCodeCatalog(ROOT);p=c.pin('2.0.0');base=c.load(p);active=c.effective(base,'i42-validacion');other=c.effective(base,'unrelated-workspace')
     assert active['stages'][:5]==other['stages'][:5] and active['stages'][9:]==other['stages'][9:]
     assert not c.effective(c.load(), 'i42-validacion').get('block_capability')

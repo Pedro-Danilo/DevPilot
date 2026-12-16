@@ -21,6 +21,10 @@ def q1_e(raw,ctx,*,completed,root):
     if t.get('artifact_type')=='requirements-specification' and type(raw) is bytes:
         from .pre_code_blocks import rnf_present
         if not rnf_present(raw):findings.append({'code':'RNF_MATERIAL_SECTION_ABSENT','severity':'HIGH','reason':'No se identifica una sección RNF con contenido; no acredita suficiencia semántica.'})
+    if t.get('artifact_type') in ('architecture-document','adr-index') and type(raw) is bytes and any('I04_STAGING_CONTRACT/1' in x for x in t['forbidden_assumptions']):
+        from .architecture_block_contract import contract_findings
+        for code in contract_findings(t['artifact_type'],raw):
+            findings.append({'code':code,'severity':'HIGH','reason':'I04 structural check; no semantic or grammar credit.'})
     # Intent and semantic sufficiency need an actual evaluator. A REVIEW does
     # not prevent diagnostic Q2; it never grants acceptance by itself.
     hard=any(x['severity'] in ('HIGH','CRITICAL') for x in findings)
@@ -139,10 +143,12 @@ def refinement_targets(report):
 
 def apply_refinement(parent,response,targets):
     d=strict_json(response);require(set(d)=={'edits'} and type(d['edits']) is list and 0<len(d['edits'])<=len(targets),'E_REFINEMENT_INVALID')
-    allowed={r['quote'] for r in targets};edits=[];seen=set()
+    allowed={r['quote'] for r in targets};required={r['quote']:r['required_replacement'] for r in targets if 'required_replacement' in r};edits=[];seen=set()
     for e in d['edits']:
         require(type(e) is dict and set(e)=={'old','new'} and type(e['old']) is str and type(e['new']) is str and e['old'] in allowed and e['old'] not in seen and e['new'].strip() and e['new']!=e['old'],'E_REFINEMENT_SCOPE')
+        require(e['old'] not in required or e['new']==required[e['old']],'E_LOCATOR_REVIEW_REPLACEMENT')
         old=e['old'].encode();new=e['new'].encode();require(parent.count(old)==1 and len(new)<=max(4000,len(old)*4),'E_REFINEMENT_SCOPE');start=parent.index(old);edits.append((start,start+len(old),new));seen.add(e['old'])
+    require(set(required)<=seen,'E_LOCATOR_REVIEW_ALL_EDITS_REQUIRED')
     edits.sort();require(all(a[1]<=b[0] for a,b in zip(edits,edits[1:])),'E_REFINEMENT_OVERLAP');child=parent
     for start,end,new in reversed(edits):child=child[:start]+new+child[end:]
     require(child!=parent and len(child)<=1_000_000,'E_REFINEMENT_NO_CHANGE')

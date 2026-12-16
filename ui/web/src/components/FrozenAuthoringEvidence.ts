@@ -1,3 +1,4 @@
+import { withAuthoringActivity } from './AuthoringActivity';
 import type { PreCodeWizardStage } from '../api/types';
 
 type Row = Record<string, unknown>;
@@ -66,7 +67,7 @@ export function frozenEvidencePanel(stages: PreCodeWizardStage[], workspace: str
     const detail=node('details');const label=node('summary',`${stage.label} · FROZEN`);detail.append(label,node('p',stage.relative_path),node('p',`Approval: ${stage.approval_id??'no disponible'} · SHA-256: ${stage.approved_sha256??'no disponible'}`));
     if(obj(stage.derivation).schema==='IE-E-TRANSFER/1' && obj(stage.derivation).artifact_key){
       const load=node('button','Consultar dictámenes Q1/Q2');load.type='button';const out=node('div');out.setAttribute('aria-live','polite');
-      load.onclick=async()=>{load.disabled=true;label.textContent=`${stage.label} · FROZEN`;out.replaceChildren(node('p','Consultando expediente persistido…'));try{
+      load.onclick=()=>withAuthoringActivity(load,'Consultando expediente congelado',async()=>{load.disabled=true;label.textContent=`${stage.label} · FROZEN`;out.replaceChildren(node('p','Consultando expediente persistido…'));try{
         const q=await frozenQuality(stage,workspace,await read(stage.stage_id));
         label.textContent=`${stage.label} · FROZEN · Q2 ${q.judges.map(j=>j.mean.toFixed(2)+'/5').join(' | ')}`;
         out.replaceChildren(node('p',`Autor: ${q.author||'no disponible'} · Estrategia: ${q.strategy||'no disponible'} · ${q.mode}`),node('p',`Q1: ${str(q.q1.status)} · Consumo SETTLED del resultado: ${q.cost===null?'no disponible':`USD ${(q.cost/1e6).toFixed(6)}`} (no factura)`));
@@ -75,7 +76,7 @@ export function frozenEvidencePanel(stages: PreCodeWizardStage[], workspace: str
         for(const j of q.judges){out.append(node('h4',`${j.role} · ${j.model||'modelo no disponible'} · ${j.mean.toFixed(2)}/5`));const list=node('ul');for(const r of j.rows)list.append(node('li',`${str(r.slot)}: ${Number(r.score)}/5 · ${str(r.severity)} · ${str(r.finding)} ${str(r.reason)}`));out.append(list);}
         const raw=node('details');const literal=node('pre',q.raw);literal.style.whiteSpace='pre-wrap';literal.style.overflowWrap='anywhere';raw.append(node('summary','Ver RAW evaluado'),literal);out.append(raw);
         const dl=node('button','Exportar expediente JSON');dl.type='button';dl.onclick=()=>{const url=URL.createObjectURL(new Blob([JSON.stringify(q.packet,null,2)],{type:'application/json'}));const a=node('a');a.href=url;a.download=`authoring-${stage.stage_id}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};out.append(dl);
-      }catch(e){out.replaceChildren(node('p',e instanceof Error?e.message:'No fue posible consultar el expediente.'));}finally{load.disabled=false;}};detail.append(load,out);
+      }catch(e){out.replaceChildren(node('p',e instanceof Error?e.message:'No fue posible consultar el expediente.'));}finally{load.disabled=false;}});detail.append(load,out);
     }else detail.append(node('p','Sin expediente E sucesor enlazado; consultar el documento y su lifecycle.'));
     panel.append(detail);
   }

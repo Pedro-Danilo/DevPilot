@@ -6,7 +6,7 @@ predecessor; it becomes an upstream only after the ordinary exact-hash freeze.
 from pathlib import Path
 import json,hashlib
 
-STAGE_TYPES={'discovery':'discovery','business-case':'business-case','stakeholders':'stakeholders','product-vision':'product-vision','scope':'mvp-scope','requirements':'requirements-specification'}
+STAGE_TYPES={'discovery':'discovery','business-case':'business-case','stakeholders':'stakeholders','product-vision':'product-vision','scope':'mvp-scope','requirements':'requirements-specification','architecture':'architecture-document'}
 def digest(value):return hashlib.sha256(json.dumps(value,sort_keys=True,separators=(',',':'),ensure_ascii=False).encode()).hexdigest()
 
 def stage_path(state,stage_id,default):

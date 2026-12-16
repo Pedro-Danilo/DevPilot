@@ -1,0 +1,134 @@
+[
+  {
+    "name": "context",
+    "source": "flowchart TB\nA[\"Bibliotecario\"] --> B[\"Sistema\"]",
+    "valid": true,
+    "direction": "TB",
+    "nodes": [
+      {
+        "id": "A",
+        "label": "Bibliotecario"
+      },
+      {
+        "id": "B",
+        "label": "Sistema"
+      }
+    ],
+    "edges": [
+      [
+        "A",
+        "B"
+      ]
+    ]
+  },
+  {
+    "name": "labels",
+    "source": "flowchart LR\nA --> B\nB[\"Persistencia & datos\"]\nA[\"Aplicación\"]",
+    "valid": true,
+    "direction": "LR",
+    "nodes": [
+      {
+        "id": "A",
+        "label": "Aplicación"
+      },
+      {
+        "id": "B",
+        "label": "Persistencia & datos"
+      }
+    ],
+    "edges": [
+      [
+        "A",
+        "B"
+      ]
+    ]
+  },
+  {
+    "name": "cycle",
+    "source": "flowchart TD\nA --> B\nB --> A",
+    "valid": true,
+    "direction": "TD",
+    "nodes": [
+      {
+        "id": "A",
+        "label": "A"
+      },
+      {
+        "id": "B",
+        "label": "B"
+      }
+    ],
+    "edges": [
+      [
+        "A",
+        "B"
+      ],
+      [
+        "B",
+        "A"
+      ]
+    ]
+  },
+  {
+    "name": "crlf",
+    "source": "flowchart LR\r\nA --> B\r\n",
+    "valid": true,
+    "direction": "LR",
+    "nodes": [
+      {
+        "id": "A",
+        "label": "A"
+      },
+      {
+        "id": "B",
+        "label": "B"
+      }
+    ],
+    "edges": [
+      [
+        "A",
+        "B"
+      ]
+    ]
+  },
+  {
+    "name": "script",
+    "source": "flowchart TB\nA[\"<script>\"] --> B",
+    "valid": false
+  },
+  {
+    "name": "click",
+    "source": "flowchart TB\nA --> B\nclick A \"https://example.invalid\"",
+    "valid": false
+  },
+  {
+    "name": "directive",
+    "source": "%%{init: {}}%%\nflowchart TB\nA --> B",
+    "valid": false
+  },
+  {
+    "name": "conflict",
+    "source": "flowchart TB\nA[\"uno\"] --> B\nA[\"dos\"]",
+    "valid": false
+  },
+  {
+    "name": "repeat",
+    "source": "flowchart TB\nA --> B\nA --> B",
+    "valid": false
+  },
+  {
+    "name": "self",
+    "source": "flowchart TB\nA --> A",
+    "valid": false
+  },
+  {
+    "name": "unsupported",
+    "source": "sequenceDiagram\nA->>B: hi",
+    "valid": false
+  },
+  {
+    "name": "empty",
+    "source": "flowchart TB\nA",
+    "valid": false
+  }
+]

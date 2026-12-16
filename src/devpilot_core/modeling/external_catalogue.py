@@ -126,7 +126,8 @@ def _scope_value(proof,ref,h):
     require(proof.get('workspace_id')==key['workspace_id'] and proof.get('artifact_type')==key['semantic_type'],'E_GATEWAY_SCOPE_PROOF')
     require(proof.get('risk') in ('low','medium') and not any(proof.get(k) for k in ('sample_required','experimental','calibration_drift','material_uncertainty')),'E_GATEWAY_SCOPE_REINFORCED')
     import time
-    require(type(proof.get('expires_at')) is int and time.time()<proof['expires_at'] and proof.get('dual_deferred_explicitly') is True and proof.get('calibration_accepted') is False,'E_GATEWAY_SCOPE_EXPIRED_OR_MODE')
+    from .authoring_continuation_scope import proof_valid
+    require(type(proof.get('expires_at')) is int and (time.time()<proof['expires_at'] or proof_valid(h,key,proof['expires_at'])) and proof.get('dual_deferred_explicitly') is True and proof.get('calibration_accepted') is False,'E_GATEWAY_SCOPE_EXPIRED_OR_MODE')
     require(all(type(proof.get(k)) is str and re.fullmatch('[a-f0-9]{64}',proof[k]) for k in ('artifact_binding','source_set_sha256')) and type(proof.get('cycle_revision')) is int and proof['cycle_revision']>0,'E_GATEWAY_SCOPE_BINDING')
     fingerprints=proof.get('role_binding_fingerprints');require(type(fingerprints) is dict and bool(fingerprints) and all(type(k) is str and type(v) is str and re.fullmatch('[a-f0-9]{64}',v) for k,v in fingerprints.items()),'E_GATEWAY_SCOPE_ROLE_BINDINGS')
     if 'technical_token_scope' in proof:
@@ -207,12 +208,12 @@ def _owner_scope_plan(root,workspace_id,authority_plan,request,actor):
         caps=authority_plan.get('role_reserve_micro_usd');initial=authority_plan.get('initial_reserve_micro_usd')
         require(authority_plan.get('capacity_contract')==BLOCK_CAPACITY_CONTRACT and authority_plan.get('request_cost_ceiling_micro_usd')==BLOCK_REQUEST_MAX and type(caps) is dict and set(caps)==set(proof['model_roles']) and all(type(v) is int and 0<v<=BLOCK_REQUEST_MAX for v in caps.values()) and initial==sum(caps[k] for k in ('AUTHOR','EVALUATOR_PRIMARY'))==authority_plan['reserve_micro_usd'] and cap>=initial,'E_BLOCK_CAPACITY_PLAN_INVALID')
         proof.update(capacity_contract=BLOCK_CAPACITY_CONTRACT,request_cost_ceiling_micro_usd=BLOCK_REQUEST_MAX,role_reserve_micro_usd=caps,initial_reserve_micro_usd=initial)
-        from .authoring_capacity_profile import profile,PROFILE_SHA256
+        from .authoring_capacity_profile import profile,profile_hash,descriptor_pin
         capacity=profile(root,authority_plan['artifact_key'])
         if capacity:
-            require(authority_plan.get('artifact_binding')==capacity['parent_artifact_binding'],'E_CAPACITY_PROFILE_DESCRIPTOR_DRIFT')
-            require(authority_plan.get('technical_capacity_sha256')==PROFILE_SHA256,'E_CAPACITY_PROFILE_RECONFIRM_REQUIRED')
-            proof['technical_capacity_sha256']=PROFILE_SHA256
+            require(authority_plan.get('artifact_binding')==descriptor_pin(capacity,authority_plan['artifact_key']),'E_CAPACITY_PROFILE_DESCRIPTOR_DRIFT')
+            require(authority_plan.get('technical_capacity_sha256')==profile_hash(capacity),'E_CAPACITY_PROFILE_RECONFIRM_REQUIRED')
+            proof['technical_capacity_sha256']=profile_hash(capacity)
     raw=canonical(proof);h=sha(raw);ref='docs/validation/IE_UI_SCOPE_'+h[:24]+'.json' 
     return proof,raw,ref,_scope_value(proof,ref,h)
 

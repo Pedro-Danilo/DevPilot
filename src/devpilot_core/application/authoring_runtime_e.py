@@ -191,6 +191,8 @@ class LiveDispatch:
             a,h,ctx,actual=workspace_prepare(self.service,self.principal,self.session)
         else:a,h,ctx,actual=prepare(self.service,self.principal,self.session)
         require(auth==actual and request.source_set_sha256==actual.source_set_sha256,'E_LIVE_BINDING_DRIFT')
+        from devpilot_core.modeling.authoring_continuation_scope import check_dispatch
+        check_dispatch(self.service.root,auth,request)
         plan=None
         if self.workspace_mode:_,plan,_=preflight_routes(self.service.root,a,ctx,actual,include_report=True)
         require(self.workspace_mode or not continuation(self.service.root,h) or request.role!='AUTHOR','E_RESUME_NEVER_AUTHOR')

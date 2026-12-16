@@ -32,6 +32,7 @@ from .workspace_edit_plan_service import ZERO_SHA256
 from .workspace_edit_execution_service import WorkspaceEditExecutionApplicationService
 from .pre_code_technical_design import C02_STAGES, C02_MODEL, C02_SCHEMA, derive_technical_stage, validate_technical_artifact
 from .pre_code_adr_bundle_service import ArchitectureAdrBundleService
+from .i04_proposal_bundle_service import I04ProposalBundleService
 from .r02_07_semantic import generate_local_guided, generate_profile_local, profile_local_findings, quality_findings, persist_owner_revision
 from .r03_03_architecture import generate_local_architecture, persist_architecture_revision, architecture_quality
 from .r03_04_quality_contract import candidate_quality, export_candidate_handoff
@@ -150,6 +151,7 @@ class PreCodeWizardApplicationService:
         self.reviews = reviews
         self.executions = executions
         self.adr_bundle = ArchitectureAdrBundleService(self.root, approval_auth_store=approval_auth_store)
+        self.i04_proposal_bundle = I04ProposalBundleService(self.root, approval_auth_store=approval_auth_store)
         self.technology_authoring = R0304LocalAuthoring(self.root)
         self.lifecycle = ArtifactLifecycleService(self.root)
         self.profiles = ArtifactProfileRegistry(self.root)
@@ -197,23 +199,25 @@ class PreCodeWizardApplicationService:
                     es=WorkspaceEngineeringStateRepository(self.root,registry_path='outputs/runtime/active_workspace_registry.json').load(workspace_id)
                     projection['authoring_block_plan']=plan(self.root,self.catalog,state,workspace_id,workspace_root,es.artifacts)
                 except (ValueError,OSError,KeyError,TypeError):
-                    projection['authoring_block_plan']={'block':'I03','scope':'E_LIMITED_PILOT','families':[],'note':'BLOCK: no se pudo verificar la autoridad de fuentes.','budget_authorized':False}
-            projection['r03_04_authoring'] = self._technology_public(state)
-            from .architecture_workbench_projection import project_documents
-            arch = self._stage_state(state, 'architecture')
-            projection['architecture_workbench_documents'] = project_documents(
-                workspace_root=workspace_root, arch=arch, authoring=state.get('r03_04_authoring') or {},
-                bundle=projection.get('architecture_adr_bundle') or {},
-                architecture_path=self._stage_by_id['architecture']['relative_path'],
-                current=projection.get('current_stage_id') == 'architecture', owner='owner' in effective_roles,
-                candidate_reader=lambda record: self.technology_authoring.bound_candidate(workspace_id, record))
+                    projection['authoring_block_plan']={'block':next((s['tranche'] for s in self._stages if s['stage_id']==projection.get('current_stage_id')),'I03'),'scope':'E_LIMITED_PILOT','families':[],'note':'BLOCK: no se pudo verificar la autoridad de fuentes.','budget_authorized':False}
+            if self._stage_by_id['architecture'].get('professional_status') not in ('I04_STAGING_ONLY','E_LIMITED_PILOT'):
+                projection['r03_04_authoring'] = self._technology_public(state)
+                from .architecture_workbench_projection import project_documents
+                arch = self._stage_state(state, 'architecture')
+                projection['architecture_workbench_documents'] = project_documents(
+                    workspace_root=workspace_root, arch=arch, authoring=state.get('r03_04_authoring') or {},
+                    bundle=projection.get('architecture_adr_bundle') or {},
+                    architecture_path=self._stage_by_id['architecture']['relative_path'],
+                    current=projection.get('current_stage_id') == 'architecture', owner='owner' in effective_roles,
+                    candidate_reader=lambda record: self.technology_authoring.bound_candidate(workspace_id, record))
             projection['project_name'] = str(parse_project_yaml_metadata(workspace_root/'.devpilot/project.yaml').get('project_name') or workspace_id)
             folder = self.root/'outputs/mp132_r03_03'/workspace_id
             projection['architecture_inference_pending'] = any(folder.glob('*.lock')) or any(folder.glob('seg-*/plan.lock'))
-            try:
-                projection['r03_04_authoring']['activity'] = self.technology_authoring.activity(workspace_id)
-            except (ValueError,OSError,UnicodeError) as exc:
-                projection['r03_04_authoring']['activity'] = [{'status':'BLOCK','error_code':str(exc)[:200]}]
+            if 'r03_04_authoring' in projection:
+                try:
+                    projection['r03_04_authoring']['activity'] = self.technology_authoring.activity(workspace_id)
+                except (ValueError,OSError,UnicodeError) as exc:
+                    projection['r03_04_authoring']['activity'] = [{'status':'BLOCK','error_code':str(exc)[:200]}]
         return self._pass('guided pre-code status', 'GSDLC05E_PRE_CODE_STATUS_PASS', 'Pre-code wizard state projected from server-authoritative runtime state.', {'pre_code': projection})
 
     def reconcile_structure(self, *, effective_roles: list[str], workspace_scopes: list[str]) -> CommandResult:
@@ -282,7 +286,7 @@ class PreCodeWizardApplicationService:
         stage=self._stage_by_id.get(str(stage_id))
         if stage is None:return self._block(command,'GSDLC05E_STAGE_UNKNOWN_BLOCK','Unknown pre-code stage.')
         normalized_mode=str(mode or '').upper()
-        if normalized_mode not in stage['allowed_modes']:
+        if normalized_mode not in stage['allowed_modes'] and not (normalized_mode=='IMPORT' and e_import_receipt is not None and stage.get('professional_status')=='E_LIMITED_PILOT' and 'IE_E' in stage['allowed_modes']):
             return self._block(command,'GSDLC05E_MODE_POLICY_BLOCK','Selected authoring mode is not allowed for the current stage.',metadata={'stage_id':stage_id,'mode':normalized_mode})
         if normalized_mode not in {'MANUAL','IMPORT','DEVPL_MOCK','LOCAL_MODEL'}:
             return self._block(command,'GSDLC05E_MODE_BLOCK','Only governed MANUAL/IMPORT/DEVPL_MOCK/LOCAL_MODEL modes are available.')
@@ -538,6 +542,8 @@ class PreCodeWizardApplicationService:
         workspace_id,workspace_root=context
         identity=self._identity(actor,actor_role,session_principal,effective_roles)
         if identity is not None:return identity
+        if self._stage_by_id.get(stage_id,{}).get('professional_status')=='I04_STAGING_ONLY':
+            return self._block(command,'I04_STAGING_ONLY','I04: no se autoriza publicar ni alterar el lifecycle arquitectónico durante staging.')
         state=self._load_state(workspace_id)
         adr_gate=self._adr_companion_gate(state=state,workspace_root=workspace_root,requested_stage_id=stage_id)
         if adr_gate is not None:return adr_gate
@@ -658,6 +664,8 @@ class PreCodeWizardApplicationService:
         workspace_id,_=context
         identity=self._identity(actor,actor_role,session_principal,effective_roles)
         if identity is not None:return identity
+        if self._stage_by_id.get(stage_id,{}).get('professional_status')=='I04_STAGING_ONLY':
+            return self._block(command,'I04_STAGING_ONLY','I04: no se autoriza publicar ni alterar el lifecycle arquitectónico durante staging.')
         state=self._load_state(workspace_id); current=self._current_stage(state)
         if current is None or current['stage_id']!=stage_id:return self._block(command,'GSDLC05E_STAGE_SKIP_BLOCK','Only current stage can request approval.')
         row=self._stage_state(state,stage_id)
@@ -687,6 +695,8 @@ class PreCodeWizardApplicationService:
         workspace_id,_=context
         identity=self._identity(actor,actor_role,session_principal,effective_roles)
         if identity is not None:return identity
+        if self._stage_by_id.get(stage_id,{}).get('professional_status')=='I04_STAGING_ONLY':
+            return self._block(command,'I04_STAGING_ONLY','I04: no se autoriza publicar ni alterar el lifecycle arquitectónico durante staging.')
         state=self._load_state(workspace_id); current=self._current_stage(state)
         if current is None or current['stage_id']!=stage_id:return self._block(command,'GSDLC05E_STAGE_SKIP_BLOCK','Only current stage can be applied.')
         row=self._stage_state(state,stage_id)
@@ -711,6 +721,8 @@ class PreCodeWizardApplicationService:
         workspace_id,workspace_root=context
         identity=self._identity(actor,actor_role,session_principal,effective_roles)
         if identity is not None:return identity
+        if self._stage_by_id.get(stage_id,{}).get('professional_status')=='I04_STAGING_ONLY':
+            return self._block(command,'I04_STAGING_ONLY','I04: no se autoriza publicar ni alterar el lifecycle arquitectónico durante staging.')
         state=self._load_state(workspace_id); current=self._current_stage(state)
         existing=state.get('stages',{}).get(stage_id,{})
         if existing.get('status')=='FROZEN' and not existing.get('upstream_revalidation_required') and existing.get('review_id')==review_id and existing.get('execution_id')==execution_id:
@@ -819,6 +831,8 @@ class PreCodeWizardApplicationService:
         if identity is not None: return identity
         if workspace_id not in set(workspace_scopes):
             return self._block(command,'R0304_WORKSPACE_SCOPE_DENY','La sesión Owner no tiene alcance al proyecto activo.')
+        if self._stage_by_id['architecture'].get('professional_status') in ('I04_STAGING_ONLY','E_LIMITED_PILOT'):
+            return self._block(command,'I04_LEGACY_ROUTE_DENIED','I04: ruta histórica suspendida; usa Pre-code común.')
         state = self._load_state(workspace_id)
         current = self._current_stage(state)
         row = self._stage_state(state,'architecture')
@@ -1136,6 +1150,13 @@ class PreCodeWizardApplicationService:
                 'project_source_mutations':0,'technology_path':'docs/02_architecture/technology_options.md',
                 'adr_path':'docs/02_architecture/adrs/ADR-001-*.md'}
 
+    def _companion_service(self, workspace_id):
+        # The successor is selected by exact effective catalog, never by an
+        # ADR file, client mode or global state. Staging writes remain blocked.
+        if workspace_id == 'i42-validacion' and self._stage_by_id.get('architecture', {}).get('tranche') == 'I04':
+            return self.i04_proposal_bundle
+        return self.adr_bundle
+
     def architecture_adrs_prepare(self, *, actor: str, actor_role: str, session_principal: str, effective_roles: list[str]) -> CommandResult:
         command='guided pre-code architecture ADRs prepare'
         context=self._context()
@@ -1143,8 +1164,10 @@ class PreCodeWizardApplicationService:
         workspace_id,workspace_root=context
         identity=self._identity(actor,actor_role,session_principal,effective_roles)
         if identity is not None:return identity
+        if self._stage_by_id['architecture'].get('professional_status')=='I04_STAGING_ONLY':
+            return self._block(command,'I04_STAGING_ONLY','I04: no se autoriza publicar ni alterar el lifecycle arquitectónico durante staging.')
         state=self._load_state(workspace_id)
-        result=self.adr_bundle.prepare(workspace_root=workspace_root,workspace_id=workspace_id,state=state,actor=actor,actor_role=actor_role)
+        result=self._companion_service(workspace_id).prepare(workspace_root=workspace_root,workspace_id=workspace_id,state=state,actor=actor,actor_role=actor_role)
         if result.ok:self._write_state(workspace_id,state)
         return result
 
@@ -1155,8 +1178,10 @@ class PreCodeWizardApplicationService:
         workspace_id,workspace_root=context
         identity=self._identity(actor,actor_role,session_principal,effective_roles)
         if identity is not None:return identity
+        if self._stage_by_id['architecture'].get('professional_status')=='I04_STAGING_ONLY':
+            return self._block(command,'I04_STAGING_ONLY','I04: no se autoriza publicar ni alterar el lifecycle arquitectónico durante staging.')
         state=self._load_state(workspace_id)
-        result=self.adr_bundle.request_approval(workspace_root=workspace_root,workspace_id=workspace_id,state=state,actor=actor,actor_role=actor_role,reason=reason)
+        result=self._companion_service(workspace_id).request_approval(workspace_root=workspace_root,workspace_id=workspace_id,state=state,actor=actor,actor_role=actor_role,reason=reason)
         if result.ok:self._write_state(workspace_id,state)
         return result
 
@@ -1167,8 +1192,10 @@ class PreCodeWizardApplicationService:
         workspace_id,workspace_root=context
         identity=self._identity(actor,actor_role,session_principal,effective_roles)
         if identity is not None:return identity
+        if self._stage_by_id['architecture'].get('professional_status')=='I04_STAGING_ONLY':
+            return self._block(command,'I04_STAGING_ONLY','I04: no se autoriza publicar ni alterar el lifecycle arquitectónico durante staging.')
         state=self._load_state(workspace_id)
-        result=self.adr_bundle.apply(workspace_root=workspace_root,workspace_id=workspace_id,state=state,actor=actor,actor_role=actor_role)
+        result=self._companion_service(workspace_id).apply(workspace_root=workspace_root,workspace_id=workspace_id,state=state,actor=actor,actor_role=actor_role)
         if result.ok:self._write_state(workspace_id,state)
         return result
 
@@ -1262,7 +1289,7 @@ class PreCodeWizardApplicationService:
                 lifecycle=str(architecture_row.get('status') or 'DRAFT'),
                 architecture_approval_id=str(architecture_row.get('approval_id') or ''),
                 frozen_sha256=frozen_sha,source_sha256_verified=frozen_proven)
-        adr_bundle=self.adr_bundle.projection(workspace_root=workspace_root,workspace_id=workspace_id,state=state)
+        adr_bundle=self._companion_service(workspace_id).projection(workspace_root=workspace_root,workspace_id=workspace_id,state=state)
         from .r02_07_segmented import progress as requirements_progress
         from .r03_03_segments import progress as architecture_progress
         segmented_status=(requirements_progress(self.root,workspace_id) if current and current['stage_id']=='requirements'
@@ -1326,7 +1353,7 @@ class PreCodeWizardApplicationService:
             ok=status=='FROZEN' and bool(expected) and actual_sha==expected and profile_ok
             if not ok:blockers.append({'stage_id':stage['stage_id'],'status':status,'source_exists':target.is_file(),'expected_sha256':expected,'actual_sha256':actual_sha,'profile_ok':profile_ok,'profile_findings':profile_findings})
             artifacts.append({'stage_id':stage['stage_id'],'relative_path':stage['relative_path'],'lifecycle_state':status,'approved_sha256':expected,'actual_sha256':actual_sha,'profile_id':stage['profile_id'],'profile_valid':profile_ok})
-        adr_projection=self.adr_bundle.projection(workspace_root=workspace_root,workspace_id=workspace_id,state=state)
+        adr_projection=self._companion_service(workspace_id).projection(workspace_root=workspace_root,workspace_id=workspace_id,state=state)
         if bool(adr_projection.get('required')) and not bool(adr_projection.get('ready')):
             blockers.append({'stage_id':'architecture-adrs','status':str(adr_projection.get('status') or 'REQUIRED'),'reason':'Standalone Architecture ADR companion artifacts must be approval-bound and materialized before downstream C-02 stages/readiness.'})
         return {'schema_id':'devpilot.gsdlc05e.pre_code_readiness.v1','profile_id':self.catalog['profile_id'],'strict':True,'scope':'guided-pre-code-manual-v1/vertical-slice','status':'PASS' if not blockers else 'BLOCK','pre_code_ready':not blockers,'operative_stages_total':sum(s.get('operative',True) for s in self._stages),'planned_stages_total':sum(not s.get('operative',True) for s in self._stages),'mandatory_stages_total':len(self._stages),'mandatory_stages_frozen':sum(1 for x in artifacts if x['lifecycle_state']=='FROZEN'),'artifacts':artifacts,'miasi':miasi,'blockers':blockers,'historical_global_readiness_replaced':False,'network_used':False,'external_api_used':False}
@@ -1334,7 +1361,7 @@ class PreCodeWizardApplicationService:
     def _adr_companion_gate(self, *, state: dict[str,Any], workspace_root: Path, requested_stage_id: str) -> CommandResult | None:
         stage=self._stage_by_id.get(str(requested_stage_id))
         if stage is None or int(stage.get('order') or 0)<=4:return None
-        projection=self.adr_bundle.projection(workspace_root=workspace_root,workspace_id=str(state.get('workspace_id') or ''),state=state)
+        projection=self._companion_service(str(state.get('workspace_id') or '')).projection(workspace_root=workspace_root,workspace_id=str(state.get('workspace_id') or ''),state=state)
         if bool(projection.get('required')) and not bool(projection.get('ready')):
             return self._block('guided pre-code downstream stage','GSDLC13C02_ADR_COMPANION_REQUIRED_BLOCK','Architecture is FROZEN, but its standalone ADR companion gate is not complete. Materialize the approved ADR bundle before starting Security or later C-02 stages.',metadata={'requested_stage_id':requested_stage_id,'architecture_adr_bundle':projection})
         return None

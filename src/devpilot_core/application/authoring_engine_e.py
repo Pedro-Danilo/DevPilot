@@ -170,8 +170,15 @@ def run(ctx,ledger,auth,*,root,strategy='A0',refinement=False,post=None,live=Non
         # Full-document reevaluation is the conservative default; no reuse of
         # earlier scores on new bytes. Only content findings with exact anchors.
         has_critical=any(r['severity']=='CRITICAL' for rep in reports.values() for r in rep['rows'])
-        if refinement and targets and not has_critical and not verdict['thresholds_satisfied'] and all(r in ('HIGH_CRITICAL_UNRESOLVED','MEAN_BELOW_4','INDIVIDUAL_BELOW_3','MATERIAL_BELOW_4','MEDIUM_REVIEW_REQUIRED','DUAL_DISCREPANCY_RECONCILIATION_REQUIRED') for r in verdict['reasons']):
-            req=ERequest('REFINER',refiner_provider,quality.REFINE_SYSTEM,canonical({'raw':raw.decode(),'targets':targets,'sources':e['sources']}).decode(),REFINE_CAP,e['source_set_sha256'])
+        from . import authoring_locator_repair as locator
+        from devpilot_core.modeling import authoring_continuation_scope as continuation
+        repair=locator.reviewed(root,raw,ctx,report,verdict,binding=auth.binding_sha256,cycle=cycle) if phased and refinement and continuation.active(root,auth.binding_sha256) else None
+        ordinary=all(r in ('HIGH_CRITICAL_UNRESOLVED','MEAN_BELOW_4','INDIVIDUAL_BELOW_3','MATERIAL_BELOW_4','MEDIUM_REVIEW_REQUIRED','DUAL_DISCREPANCY_RECONCILIATION_REQUIRED') for r in verdict['reasons'])
+        if refinement and not has_critical and not verdict['thresholds_satisfied'] and (repair or targets and ordinary):
+            if repair:
+                targets=repair[1];req=locator.request(targets,refiner_provider,e['source_set_sha256'])
+                result['locator_repair']={'decision_sha256':digest(repair[0]),'targets_sha256':digest(targets),'scope':'LOCATORS_ONLY','parent_q2_preserved':True}
+            else:req=ERequest('REFINER',refiner_provider,quality.REFINE_SYSTEM,canonical({'raw':raw.decode(),'targets':targets,'sources':e['sources']}).decode(),REFINE_CAP,e['source_set_sha256'])
             if phased:
                 state=ledger.phase_state(cycle)
                 if not state['PHASE_CONTINUE'] and not continue_refinement:
@@ -198,7 +205,9 @@ def run(ctx,ledger,auth,*,root,strategy='A0',refinement=False,post=None,live=Non
                 result.update(failed_role='REFINER',transport_diagnostic=rrc['transport_error'])
                 require(False,'E_PROVIDER_TRANSPORT_BLOCK')
             require(rr['complete'],'E_REFINEMENT_INCOMPLETE');require(rrc['cost_micro_usd'] is not None,'E_REFINEMENT_BILLING_UNKNOWN')
-            child,delta=quality.apply_refinement(raw,rr['text'],targets);result['delta']=delta;result['child']=child.decode()
+            child,delta=quality.apply_refinement(raw,rr['text'],targets)
+            if repair:require(child==locator.expected_child(raw,targets),'E_LOCATOR_REVIEW_CHILD_DRIFT')
+            result['delta']=delta;result['child']=child.decode()
             ledger.checkpoint(cycle,'REFINEMENT_DELTA',delta)
             qchild=quality.q1_e(child,ctx,completed=True,root=root);result['child_q1']=qchild
             ledger.checkpoint(cycle,'CHILD_Q1',qchild)

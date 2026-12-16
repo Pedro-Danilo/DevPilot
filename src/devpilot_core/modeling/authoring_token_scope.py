@@ -6,6 +6,7 @@ The existing router, request serializer and durable per-role slots still apply.
 from dataclasses import replace
 from pathlib import Path
 from decimal import Decimal
+from contextlib import closing
 import json,sqlite3,time
 from devpilot_core.policy.authoring_budget import require,sha,canonical,digest,AuthoringDenied
 from .budget import TokenBudgetPolicy,BudgetScopeLimit,BudgetScopeUsage,BUDGET_SCOPES,TokenBudgetEnforcer
@@ -73,14 +74,15 @@ def _successor_technical_scope(root,binding,auth):
     require(original['risk'] in ('low','medium') and not any(original.get(k) for k in ('sample_required','experimental','calibration_drift','material_uncertainty')),'E_TOKEN_SCOPE_SUCCESSOR_RISK')
     require(original['artifact_binding']==binding['artifact_binding_sha256'] and original['source_set_sha256']==auth.source_set_sha256==binding['source_snapshot']['source_set_sha256'] and original['cycle_revision']==binding['cycle_revision'],'E_TOKEN_SCOPE_BINDING_MISMATCH')
     require(binding['mode']=='SINGLE_PILOT_UNCALIBRATED' and original['strategy']==binding['strategy'] and original['max_initial_candidates']==1 and int(binding['refinement'])<=original['max_refinements']<=1,'E_TOKEN_SCOPE_CYCLE_LIMIT')
-    require(auth.enabled and auth.data_class==binding['data_class'] and auth.expires_at==binding['expires_at'] and time.time()<auth.expires_at<=original['expires_at'] and binding['consent']['confirmed'] is True and binding['consent']['expires_at']==auth.expires_at,'E_TOKEN_SCOPE_CONSENT_INVALID')
+    from .authoring_continuation_scope import valid_consent
+    require(auth.enabled and auth.data_class==binding['data_class'] and ((auth.expires_at==binding['expires_at'] and time.time()<auth.expires_at<=original['expires_at'] and binding['consent']['confirmed'] is True and binding['consent']['expires_at']==auth.expires_at) or valid_consent(root,binding,auth,original)),'E_TOKEN_SCOPE_CONSENT_INVALID')
     require(set(original['source_ids'])==set(binding['sources']) and 0<int(Decimal(str(original['max_cycle_cost_usd']))*1000000)<=binding['cap_micro_usd'],'E_TOKEN_SCOPE_MONETARY_OR_SOURCE_LIMIT')
     act=Path(root)/'outputs/authoring_e'/auth.workspace/'artifacts'/digest(key)/'act.json';_physical_d_path(act);raw=act.read_bytes()
     require(sha(raw)==auth.binding_sha256 and json.loads(raw)==binding and binding['root']==str(Path(root).resolve()),'E_TOKEN_SCOPE_BINDING_MISMATCH')
     expected={'AUTHOR','EVALUATOR_PRIMARY'}|({'REFINER','REEVAL_PRIMARY'} if binding['refinement'] else set())
     require(set(dict(auth.role_providers))==expected and len(auth.role_providers)==len(expected)==original['max_external_dispatches'],'E_TOKEN_SCOPE_ROLE_MODEL_MISMATCH')
     require(original['role_binding_fingerprints']==binding['role_binding_fingerprints']=={role:role_fingerprint(route) for role,route in auth.role_providers},'E_TOKEN_SCOPE_ROLE_BINDING_DRIFT')
-    from .authoring_capacity_profile import route_limit,extended,PROFILE_SHA256,profile
+    from .authoring_capacity_profile import route_limit,extended,profile,profile_hash,descriptor_pin
     output={};role_routes={};input_limits={}
     for role,identity in auth.role_providers:
         auth.check(role,identity);route=resolved_route(identity)
@@ -90,9 +92,9 @@ def _successor_technical_scope(root,binding,auth):
         output[role]=limit;role_routes[role]=route['access_route'];input_limits[role]=incoming
     proof={'max_input_upper_per_role':max(input_limits.values()),'max_output_by_role':output,'max_theoretical_total_tokens_per_request':max(input_limits[r]+output[r] for r in output),'max_theoretical_total_tokens_per_cycle':sum(input_limits.values())+sum(output.values()),'max_external_dispatches':len(output)}
     if any(extended(p) for _,p in auth.role_providers):
-        require(profile(root,key)['parent_artifact_binding']==binding['artifact_binding_sha256'],'E_CAPACITY_PROFILE_DESCRIPTOR_DRIFT')
-        require(all(extended(p) for _,p in auth.role_providers) and original.get('technical_capacity_sha256')==binding.get('technical_capacity_sha256')==PROFILE_SHA256 and phased_binding(binding),'E_CAPACITY_PROFILE_RECONFIRM_REQUIRED')
-        proof.update(technical_capacity_sha256=PROFILE_SHA256,max_input_by_role=input_limits)
+        capacity=profile(root,key);require(descriptor_pin(capacity,key)==binding['artifact_binding_sha256'],'E_CAPACITY_PROFILE_DESCRIPTOR_DRIFT')
+        require(all(extended(p) for _,p in auth.role_providers) and original.get('technical_capacity_sha256')==binding.get('technical_capacity_sha256')==profile_hash(capacity) and phased_binding(binding),'E_CAPACITY_PROFILE_RECONFIRM_REQUIRED')
+        proof.update(technical_capacity_sha256=profile_hash(capacity),max_input_by_role=input_limits)
     return {'proof':proof,'parent':original,'sha256':digest({'schema':SUCCESSOR_TECHNICAL_SCOPE,'parent':parent_hash,'proof':proof,'role_routes':role_routes}),'parent_sha256':parent_hash,'role_access_routes':role_routes,'access_routes':{}}
 
 
@@ -193,7 +195,8 @@ def phase_role_input_upper(root,author,future):
 
 def phase_token_limit(root):
     p=TokenBudgetPolicy.load(root)
-    return min(p.scopes[k].max_tokens for k in ('day','workspace'))
+    from .authoring_continuation_scope import limit
+    return limit(root,min(p.scopes[k].max_tokens for k in ('day','workspace')),p.scopes['workspace'].max_tokens)
 
 
 def token_plan(root,binding,auth,author,caps,*,context_sha256):
@@ -202,14 +205,14 @@ def token_plan(root,binding,auth,author,caps,*,context_sha256):
     from .authoring_e import MAX_INPUT
     from devpilot_core.application.authoring_engine_e import EVAL_CAP,REFINE_CAP
     proof=grant['proof'];roles={}
-    from .authoring_capacity_profile import route_limit,PROFILE_SHA256
+    from .authoring_capacity_profile import route_limit,known_profile_hash
     require(proof['max_input_upper_per_role']<=max(route_limit(p) for _,p in auth.role_providers) and len(caps)<=proof['max_external_dispatches'],'E_TOKEN_SCOPE_PLAN_LIMIT')
     future_input=MAX_INPUT
     if not phased_binding(binding) and 'role_access_routes' in grant and (binding['refinement'] or binding.get('artifact_key',{}).get('semantic_type') in ('product-vision','mvp-scope') or binding.get('artifact_descriptor',{}).get('dependency_contract_sha256')):
         future_input=successor_refinement_input_upper(root,author,{role:(provider,REFINE_CAP if role=='REFINER' else EVAL_CAP) for role,provider in auth.role_providers if role!='AUTHOR'})
     phase=phased_binding(binding)
     if phase:
-        require('role_access_routes' in grant and binding['mode']=='SINGLE_PILOT_UNCALIBRATED' and (binding['refinement'] or proof.get('technical_capacity_sha256')==PROFILE_SHA256),'E_PHASE_SCOPE')
+        require('role_access_routes' in grant and binding['mode']=='SINGLE_PILOT_UNCALIBRATED' and (binding['refinement'] or known_profile_hash(proof.get('technical_capacity_sha256'))),'E_PHASE_SCOPE')
         phase_inputs=phase_role_input_upper(root,author,{role:(provider,REFINE_CAP if role=='REFINER' else EVAL_CAP) for role,provider in auth.role_providers if role!='AUTHOR'})
     for role,provider in auth.role_providers:
         incoming=author.upper() if role=='AUTHOR' else phase_inputs[role] if phase else future_input
@@ -306,7 +309,7 @@ def effective_budget(root,binding,auth,request,*,plan=None,access_route_id,provi
     from .authoring_role_binding import resolved_route
     require(input_upper+request.output_cap<=MODELS[request.provider][4],'E_TOKEN_SCOPE_MODEL_CONTEXT_EXCEEDED')
     dynamic=resolved_route(request.provider)
-    from .authoring_capacity_profile import route_limit,settled_usage,PROFILE_SHA256
+    from .authoring_capacity_profile import route_limit,settled_usage,known_profile_hash
     if dynamic:require(input_upper<=route_limit(request.provider) and request.output_cap<=dynamic['max_output_tokens'],'E_TOKEN_SCOPE_PROVIDER_ENVELOPE_EXCEEDED')
     from .catalog import ModelCapabilityCatalog
     model=next(m for m in ModelCapabilityCatalog(root).payload['models'] if m['model_id']==model_id and m['provider_id']==provider_id)
@@ -315,7 +318,7 @@ def effective_budget(root,binding,auth,request,*,plan=None,access_route_id,provi
     if ledger.exists():
         from devpilot_core.validation.authoring_identity import _physical_d_path
         _physical_d_path(ledger)
-        with sqlite3.connect(ledger.resolve().as_uri()+'?mode=ro',uri=True) as db:
+        with closing(sqlite3.connect(ledger.resolve().as_uri()+'?mode=ro',uri=True)) as db:
             if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='limited_authority_cycles'").fetchone():
                 consumed=db.execute('SELECT cycle,binding FROM limited_authority_cycles WHERE authority=? AND workspace=?',(grant['parent_sha256'],auth.workspace)).fetchone()
                 require(consumed is None or consumed==(plan['cycle'],auth.binding_sha256),'E_SINGLE_AUTHORITY_CYCLE_CONSUMED')
@@ -342,11 +345,13 @@ def effective_budget(root,binding,auth,request,*,plan=None,access_route_id,provi
             for previous in order[:order.index(request.role)]:
                 event=phases['PHASE_REQUEST_'+previous];row=db.read_attempt(plan['cycle'],previous)
                 require(event and row['status']=='SETTLED','E_PHASE_PARENT_NOT_SETTLED')
-                prior_tokens+=settled_usage(row,event) if grant['proof'].get('technical_capacity_sha256')==PROFILE_SHA256 else event['input_upper']+event['output_upper'];prior_cost+=row['cost']
+                prior_tokens+=settled_usage(row,event) if known_profile_hash(grant['proof'].get('technical_capacity_sha256')) else event['input_upper']+event['output_upper'];prior_cost+=row['cost']
         current_tokens=input_upper+request.output_cap
         for scope in BUDGET_SCOPES:
             tokens=role['total_upper'] if scope=='request' else prior_tokens+current_tokens
-            if scope in ('day','workspace'):tokens=min(tokens,base[scope].max_tokens)
+            if scope in ('day','workspace'):
+                from .authoring_continuation_scope import limit
+                tokens=min(tokens,limit(root,base[scope].max_tokens,base['workspace'].max_tokens) if scope=='day' else base[scope].max_tokens)
             base[scope]=BudgetScopeLimit(tokens,base[scope].max_cost_usd)
             if scope!='request':usage[scope]=BudgetScopeUsage(prior_tokens,prior_cost/1000000)
         return replace(normal,scopes=base,policy_id='IE-E-TECHNICAL-TOKENS/1:'+grant['sha256']),usage

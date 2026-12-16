@@ -78,12 +78,19 @@ class ArchitectureAdrBundleService:
         self.approvals = ApprovalService(self.root)
         self.approval_auth_store = approval_auth_store
 
+    def _eligible(self, state: dict[str, Any]) -> bool:
+        arch = dict((state.get("stages") or {}).get("architecture") or {})
+        derivation = arch.get("derivation") if isinstance(arch.get("derivation"), dict) else {}
+        return (str(arch.get("status") or "") == "FROZEN" and
+                ((str(arch.get("mode") or "") == "DEVPL_MOCK" and str(derivation.get("schema_id") or "").startswith("devpilot.gsdlc13c02")) or
+                 (str(arch.get("mode") or "") == "LOCAL_MODEL" and bool(derivation.get("technology_selection")))))
+
     def projection(self, *, workspace_root: Path, workspace_id: str, state: dict[str, Any]) -> dict[str, Any]:
         arch = dict((state.get("stages") or {}).get("architecture") or {})
         derivation=arch.get("derivation") if isinstance(arch.get("derivation"),dict) else {}
         deterministic = (str(arch.get("mode") or "") == "DEVPL_MOCK" and str(derivation.get("schema_id") or "").startswith("devpilot.gsdlc13c02"))
         locally_authored = (str(arch.get("mode") or "") == "LOCAL_MODEL" and bool(derivation.get("technology_selection")))
-        if str(arch.get("status") or "") != "FROZEN" or not (deterministic or locally_authored):
+        if not self._eligible(state):
             return {"status": "NOT_APPLICABLE", "required": False, "ready": False, "adrs": []}
         runtime = dict(state.get("architecture_adr_bundle") or {})
         expected = self._expected_from_frozen(workspace_root=workspace_root, workspace_id=workspace_id, arch=arch, state=state)
@@ -143,7 +150,7 @@ class ArchitectureAdrBundleService:
         derivation=arch.get("derivation") if isinstance(arch.get("derivation"),dict) else {}
         if str(arch.get("status") or "") != "FROZEN":
             return self._block(command, "GSDLC13C02_ADR_ARCHITECTURE_FROZEN_REQUIRED_BLOCK", "Architecture must be FROZEN before standalone ADR materialization can be planned.")
-        if not ((str(arch.get("mode") or "") == "DEVPL_MOCK" and str(derivation.get("schema_id") or "").startswith("devpilot.gsdlc13c02")) or (str(arch.get("mode") or "") == "LOCAL_MODEL" and derivation.get("technology_selection"))):
+        if not self._eligible(state):
             return self._block(command, "R0304_TECH_AUTHORING_LINEAGE_REQUIRED", "La materialización de Technology/ADR exige Architecture local conciliada o derivación determinística C-02 vigente.")
         expected = self._expected_from_frozen(workspace_root=workspace_root, workspace_id=workspace_id, arch=arch, state=state)
         if isinstance(expected, CommandResult):

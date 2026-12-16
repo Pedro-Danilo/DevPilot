@@ -72,9 +72,9 @@ def _exact_next_key(key):
     return bool(pair and key=={'workspace_id':'i42-validacion','semantic_type':key['semantic_type'],'stage':pair[0],'artifact_id':pair[1]})
 
 def _pilot_key_matches(proof,key,root=None):
-    if proof.get('decision_id')=='DEC-IE-I43-BLOCK-20261215':
+    if proof.get('decision_id') in ('DEC-IE-I43-BLOCK-20261215','DEC-IE-I44-OWNER-EQUIVALENCE-20261215'):
         from devpilot_core.application.pre_code_blocks import scope_key
-        return root is not None and scope_key(root,key)
+        return root is not None and scope_key(root,key,block='I04' if proof['decision_id']=='DEC-IE-I44-OWNER-EQUIVALENCE-20261215' else 'I03')
     if proof.get('decision_id')==NEXT_DECISION:return _exact_next_key(key)
     return key=={'semantic_type':'business-case','workspace_id':'i42-validacion','artifact_id':'mip.artifact.phase02.01','stage':'BUSINESS_ANALYSIS'}
 
@@ -85,17 +85,17 @@ def _pilot_extension(root,policy,entry,proof,*,audit_only):
     Scope/cost/consent of the cycle remain separately enforced by the ordinary engine.
     """
     admission=proof.get('pilot_admission',{})
-    block=proof.get('decision_id')=='DEC-IE-I43-BLOCK-20261215'
+    block=proof.get('decision_id') in ('DEC-IE-I43-BLOCK-20261215','DEC-IE-I44-OWNER-EQUIVALENCE-20261215')
     successor=proof.get('decision_id')==NEXT_DECISION
     if block:
         from devpilot_core.application.pre_code_blocks import load
-        spec=load(root);require(spec and entry in spec['role_authorities'],'E_ROLE_BLOCK_ADMISSION')
+        spec=load(root,block='I04' if proof['decision_id']=='DEC-IE-I44-OWNER-EQUIVALENCE-20261215' else 'I03');require(spec and spec['scope']=='E_LIMITED_PILOT' and entry in spec['role_authorities'],'E_ROLE_BLOCK_ADMISSION')
         families=[r['dependency']['artifact_type'] for r in spec['stages']]
     else:families=list(NEXT_FAMILIES) if successor else ['business-case']
     require(proof.get('competence_verified') is False and proof.get('qualification')==PILOT_EXTENSION
             and proof.get('artifact_types')==families and proof.get('workspace_ids')==['i42-validacion']
             and proof.get('all_owner_workspaces') is not True and proof.get('material_qualification_pending') is True
-            and proof.get('decision_id') in ('DEC-IE-I42-REFINE-PILOT-20261213',NEXT_DECISION,'DEC-IE-I43-BLOCK-20261215')
+            and proof.get('decision_id') in ('DEC-IE-I42-REFINE-PILOT-20261213',NEXT_DECISION,'DEC-IE-I43-BLOCK-20261215','DEC-IE-I44-OWNER-EQUIVALENCE-20261215')
             and proof.get('data_classes')==['OWNER_AUTHORIZED_WORKSPACE_STAGING'],'E_ROLE_PILOT_ADMISSION_SCOPE')
     expected={'openai':('gpt-6.1-sol','AUTHOR','REFINER'),'anthropic':('claude-sonnet-5-5','EVALUATOR_PRIMARY','REEVAL_PRIMARY')}
     require(entry['provider_id'] in expected,'E_ROLE_PILOT_ADMISSION_SCOPE')
@@ -123,10 +123,10 @@ def resolve_catalogue(root,catalog,policy,*,audit_only=False,include_configurati
     scope=ARTIFACT_SCOPE.get();key=artifact_key or (scope['artifact_key'] if scope else None)
     semantic=key['semantic_type'] if key else None
     artifact_scope_key=key
-    from devpilot_core.application.pre_code_blocks import scope_key,load as load_block
-    block_key=scope_key(root,artifact_scope_key) if artifact_scope_key else False
+    from devpilot_core.application.pre_code_blocks import block_for_key
+    block_key=block_for_key(root,artifact_scope_key) if artifact_scope_key else None
     if block_key and include_configuration:
-        spec=load_block(root);policy={**policy,'role_authorities':[*policy.get('role_authorities',[]),*spec['role_authorities']]}
+        spec=block_key;policy={**policy,'role_authorities':[*policy.get('role_authorities',[]),*spec['role_authorities']]}
     known={r['semantic_type'] for r in json.loads((Path(root)/'docs/validation/artifact_profiles.json').read_bytes())['authoring_bindings']['bindings']}
     routes={};denied=[];extensions={};ambiguous=set();parents={}
     for entry in policy.get('role_authorities',[]):
@@ -197,7 +197,8 @@ def mode_policy(root,workspace,requested,policy,*,artifact_key=None,binding=None
         if not decision:reasons.append('ARTIFACT_MODE_AUTHORITY_MISSING')
         if decision.get('risk') not in ('low','medium'):reasons.append('RISK_OR_REINFORCED_SCOPE')
         if any(decision.get(k) for k in ('sample_required','experimental','calibration_drift','material_uncertainty')):reasons.append('RISK_OR_REINFORCED_SCOPE')
-        valid=bool(decision and type(decision.get('expires_at')) is int and time.time()<decision['expires_at'])
+        from .authoring_continuation_scope import scope_valid
+        valid=bool(decision and type(decision.get('expires_at')) is int and (time.time()<decision['expires_at'] or scope_valid(decision)))
         if scope:valid=valid and decision.get('artifact_binding')==scope['binding_sha256']
         if binding:
             valid=valid and decision.get('artifact_binding')==binding.get('artifact_binding_sha256') and decision.get('source_set_sha256')==binding.get('source_snapshot',{}).get('source_set_sha256') and decision.get('cycle_revision')==binding.get('cycle_revision')

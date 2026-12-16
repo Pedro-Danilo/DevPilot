@@ -1,3 +1,4 @@
+import { renderFlowchart } from './MermaidFlowchart';
 // Contract route marker: ui.workspace-documents
 import type { WorkspaceDocumentResource } from '../api/types';
 import { renderUiStateNotice } from './ContractBadges';
@@ -158,10 +159,12 @@ export function renderSafeMarkdown(target: HTMLElement, source: string, _focusLi
     if(!line.trim()){i++;continue;}
     let element:HTMLElement;
     if(/^\s*(```|~~~)/.test(line)){
-      const fence=line.trim().slice(0,3), codeLines:string[]=[];i++;
-      while(i<lines.length&&!lines[i].trim().startsWith(fence))codeLines.push(lines[i++]);
-      if(i<lines.length)i++;
-      element=document.createElement('pre');const code=document.createElement('code');code.textContent=codeLines.join('\n');element.append(code);
+      const opener=/^\s*(`{3,}|~{3,})(.*)$/.exec(line)!, fence=opener[1], codeLines:string[]=[];i++;
+      const closes=(value:string)=>{const m=/^\s*(`{3,}|~{3,})\s*$/.exec(value);return !!m&&m[1][0]===fence[0]&&m[1].length>=fence.length;};
+      while(i<lines.length&&!closes(lines[i]))codeLines.push(lines[i++]);
+      const closed=i<lines.length;if(closed)i++;
+      if(closed&&opener[2].trim().toLowerCase()==='mermaid')element=renderFlowchart(codeLines.join('\n'));
+      else{element=document.createElement('pre');const code=document.createElement('code');code.textContent=codeLines.join('\n');element.append(code);}
     }else if(line.includes('|')&&/^\s*\|?\s*:?-{3,}/.test(lines[i+1]??'')){
       const wrap=document.createElement('div');wrap.className='markdown-table-scroll';wrap.tabIndex=0;wrap.setAttribute('aria-label','Tabla Markdown con desplazamiento horizontal');
       const table=document.createElement('table'),head=document.createElement('thead'),tr=document.createElement('tr');

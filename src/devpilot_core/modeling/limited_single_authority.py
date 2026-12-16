@@ -1,6 +1,7 @@
 """Verified limited SINGLE scope; no consent, credential or global permission grant."""
 from pathlib import Path
 from decimal import Decimal
+from contextlib import closing
 import json,sqlite3,time
 from devpilot_core.policy.authoring_budget import require,sha
 
@@ -21,7 +22,8 @@ def load_limited_single(root,workspace,policy,*,artifact_key=None):
     require(digest==decision.get('single_scope_adjudication_sha256'),'E_SINGLE_AUTHORITY_DRIFT')
     value=json.loads(raw)
     require(value.get('status')=='ACCEPTED_LIMITED_SCOPE' and value.get('workspace_id')==workspace and value.get('dual_deferred_explicitly') is True and value.get('calibration_accepted') is False,'E_SINGLE_AUTHORITY_SCOPE')
-    require(type(value.get('expires_at')) is int and time.time()<value['expires_at'],'E_SINGLE_AUTHORITY_EXPIRED')
+    from .authoring_continuation_scope import proof_valid
+    require(type(value.get('expires_at')) is int and (time.time()<value['expires_at'] or proof_valid(digest,value.get('artifact_key'),value['expires_at'])),'E_SINGLE_AUTHORITY_EXPIRED')
     if artifact_key is not None:
         require(value.get('schema')=='IE-ARTIFACT-SINGLE-SCOPE/1' and value.get('artifact_key')==artifact_key,'E_SINGLE_ARTIFACT_SCOPE')
         require(value.get('artifact_binding')==decision.get('artifact_binding') and value.get('source_set_sha256')==decision.get('source_set_sha256') and value.get('cycle_revision')==decision.get('cycle_revision'),'E_SINGLE_CONTEXT_SCOPE')
@@ -63,9 +65,9 @@ def enforce_limited_scope(root,act,ctx,auth,effective):
     if block_capacity(root,act.get('artifact_key')):
         require(proof.get('capacity_contract')==BLOCK_CAPACITY_CONTRACT and proof.get('request_cost_ceiling_micro_usd')==BLOCK_REQUEST_MAX and 0<maximum<=2_000_000,'E_BLOCK_CAPACITY_RECONFIRM_REQUIRED')
         result['conditional_phase_caps']=bool(act.get('phase_reservation_contract'))
-        from .authoring_capacity_profile import extended,PROFILE_SHA256,ACCOUNTING
+        from .authoring_capacity_profile import extended,profile,profile_hash,ACCOUNTING
         if any(extended(p) for _,p in auth.role_providers):
-            require(all(extended(p) for _,p in auth.role_providers) and proof.get('technical_capacity_sha256')==PROFILE_SHA256 and act.get('phase_reservation_contract'),'E_CAPACITY_PROFILE_RECONFIRM_REQUIRED')
+            require(all(extended(p) for _,p in auth.role_providers) and proof.get('technical_capacity_sha256')==profile_hash(profile(root,act['artifact_key'])) and act.get('phase_reservation_contract'),'E_CAPACITY_PROFILE_RECONFIRM_REQUIRED')
             result['technical_accounting']=ACCOUNTING
     return result
 
@@ -74,7 +76,7 @@ def limited_scope_consumed(root,workspace,digest,*,artifact_key=None):
     """Read only; never initializes/migrates a real ledger during inspection."""
     path=Path(root)/'outputs/authoring_e'/workspace/'budget.sqlite'
     if not path.is_file():return False
-    with sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True) as db:
+    with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True)) as db:
         exists=db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='limited_authority_cycles'").fetchone()
         if not exists:return False
         return db.execute('SELECT 1 FROM limited_authority_cycles WHERE authority=? AND workspace=?',(digest,workspace)).fetchone() is not None
